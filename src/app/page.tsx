@@ -8,6 +8,7 @@ import {
   markDeviceTrialUsed,
 } from '@/lib/deviceLock';
 import { BookOpen, ShieldCheck, Smartphone, KeyRound } from 'lucide-react';
+import InstallAppButton from '@/components/InstallAppButton';
 
 export default function AuthLandingPage() {
   const router = useRouter();
@@ -79,6 +80,9 @@ export default function AuthLandingPage() {
           <p className="text-xs text-slate-400">
             TVEE Intermediate, GCE O-Level &amp; A-Level Past Questions with Verified Static Answers &amp; Offline Access.
           </p>
+          <div className="pt-2">
+            <InstallAppButton />
+          </div>
         </div>
 
         <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-xl space-y-5">
