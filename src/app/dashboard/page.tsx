@@ -10,6 +10,7 @@ import SubscriptionModal from '@/components/SubscriptionModal';
 import PaperSelector from '@/components/PaperSelector';
 import Paper1Simulator, { QuestionItem } from '@/components/Paper1Simulator';
 import StructuredPaperViewer from '@/components/StructuredPaperViewer';
+import InstallAppButton from '@/components/InstallAppButton';
 import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar } from 'lucide-react';
 
 export default function StudentDashboard() {
@@ -121,7 +122,7 @@ export default function StudentDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {user.role === 'admin' && (
+                  {user.role === 'admin' && (
               <button onClick={() => router.push('/admin/upload')} className="flex items-center gap-1 rounded-xl bg-green-600 px-3 py-1.5 text-xs font-bold text-white">
                 <Upload className="w-3.5 h-3.5" /> Admin Upload
               </button>
@@ -138,6 +139,7 @@ export default function StudentDashboard() {
             <button onClick={handleInviteFriend} className="flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white">
               <Share2 className="w-3.5 h-3.5" /> Invite Friend
             </button>
+            <InstallAppButton compact />
             {user.role !== 'admin' && (
               <button onClick={() => setShowUpgrade(true)} className="rounded-xl bg-yellow-400/15 border border-yellow-400/40 px-3 py-1.5 text-xs font-bold text-yellow-300">
                 Renew Plan
