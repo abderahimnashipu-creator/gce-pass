@@ -4,8 +4,8 @@
   "description": "Cameroon GCE & TVEE Past Questions with Verified Static Answers & Offline Access",
   "start_url": "/dashboard",
   "display": "standalone",
-  "background_color": "#022c22",
-  "theme_color": "#064e3b",
+  "background_color": "#020617",
+  "theme_color": "#020617",
   "orientation": "portrait",
   "icons": [
     {
