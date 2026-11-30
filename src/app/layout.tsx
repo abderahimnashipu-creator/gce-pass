@@ -7,10 +7,15 @@ export const metadata: Metadata = {
   description:
     'Cameroon GCE O-Level, TVEE Intermediate & A-Level Past Questions with verified static solutions and Paper 1 MCQ simulator.',
   manifest: '/manifest.json',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'GCE Pass',
+  },
 };
 
 export const viewport: Viewport = {
-  themeColor: '#16a34a',
+  themeColor: '#020617',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
