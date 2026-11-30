@@ -12,26 +12,30 @@ export async function POST(req: Request) {
     if (!phone) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const cleanPhone = String(phone).replace(/\D/g, '');
-    const { data: requester } = await supabaseAdmin
+    const { data: requester, error: authErr } = await supabaseAdmin
       .from('users')
       .select('role')
       .eq('phone', cleanPhone)
       .single();
 
-    if (requester?.role !== 'admin') {
-      return NextResponse.json({ error: 'Admin only' }, { status: 403 });
+    if (authErr || requester?.role !== 'admin') {
+      return NextResponse.json({ error: 'Admin check failed' }, { status: 403 });
     }
 
     const now = new Date().toISOString();
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-    const [{ data: users }, { data: payments }, { count: classesCount }] = await Promise.all([
+    const [usersRes, paymentsRes, classesRes] = await Promise.allSettled([
       supabaseAdmin.from('users').select('id, role, created_at, subscription_expires_at'),
       supabaseAdmin.from('payments').select('user_id, amount, status'),
       supabaseAdmin.from('class_sessions').select('*', { count: 'exact', head: true }).gt('expires_at', now),
     ]);
 
-    const paidList = (payments || []).filter((p) => String(p.status).toUpperCase() === 'SUCCESSFUL');
+    const users = usersRes.status === 'fulfilled' ? usersRes.value.data || [] : [];
+    const payments = paymentsRes.status === 'fulfilled' ? paymentsRes.value.data || [] : [];
+    const activeClasses = classesRes.status === 'fulfilled' ? classesRes.value.count || 0 : 0;
+
+    const paidList = payments.filter((p: any) => String(p.status).toUpperCase() === 'SUCCESSFUL');
     const payCountByUser: Record<string, number> = {};
     let totalRevenueXaf = 0, monthlyPlans = 0, annualPlans = 0;
 
@@ -43,7 +47,7 @@ export async function POST(req: Request) {
       else if (amt > 0) monthlyPlans++;
     }
 
-    const students = (users || []).filter((u) => u.role !== 'admin');
+    const students = users.filter((u: any) => u.role !== 'admin');
     let activeTrials = 0, activePaid = 0, expiredUsers = 0, newLast24h = 0;
 
     for (const u of students) {
@@ -67,10 +71,9 @@ export async function POST(req: Request) {
       totalRevenueXaf,
       monthlyPlans,
       annualPlans,
-      activeClasses: classesCount || 0,
+      activeClasses,
     });
-  } catch {
-    return NextResponse.json({ error: 'Failed to load stats' }, { status: 500 });
+  } catch (e: any) {
+    return NextResponse.json({ error: e?.message || 'Failed to load stats' }, { status: 500 });
   }
 }
-  
