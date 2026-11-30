@@ -21,12 +21,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Admin check failed' }, { status: 403 });
     }
 
-    const now = new Date().toISOString();
-    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const t24h = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    const t48h = new Date(nowMs - 48 * 60 * 60 * 1000).toISOString();
+    const t7d = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
 
     const [usersRes, paymentsRes, classesRes] = await Promise.allSettled([
       supabaseAdmin.from('users').select('id, role, created_at, subscription_expires_at'),
-      supabaseAdmin.from('payments').select('user_id, amount, status'),
+      supabaseAdmin.from('payments').select('user_id, amount, status, created_at'),
       supabaseAdmin.from('class_sessions').select('*', { count: 'exact', head: true }).gt('expires_at', now),
     ]);
 
@@ -36,12 +39,15 @@ export async function POST(req: Request) {
 
     const paidList = payments.filter((p: any) => String(p.status).toUpperCase() === 'SUCCESSFUL');
     const payCountByUser: Record<string, number> = {};
-    let totalRevenueXaf = 0, monthlyPlans = 0, annualPlans = 0;
+    let totalRevenueXaf = 0, rev24h = 0, rev48h = 0, rev7d = 0, monthlyPlans = 0, annualPlans = 0;
 
     for (const p of paidList) {
       if (p.user_id) payCountByUser[p.user_id] = (payCountByUser[p.user_id] || 0) + 1;
       const amt = Number(p.amount || 0);
       totalRevenueXaf += amt;
+      if (p.created_at >= t24h) rev24h += amt;
+      if (p.created_at >= t48h) rev48h += amt;
+      if (p.created_at >= t7d) rev7d += amt;
       if (amt >= 2000) annualPlans++;
       else if (amt > 0) monthlyPlans++;
     }
@@ -50,7 +56,7 @@ export async function POST(req: Request) {
     let activeTrials = 0, activePaid = 0, expiredUsers = 0, newLast24h = 0;
 
     for (const u of students) {
-      if (u.created_at && u.created_at >= yesterday) newLast24h++;
+      if (u.created_at && u.created_at >= t24h) newLast24h++;
       const isExpired = !u.subscription_expires_at || u.subscription_expires_at <= now;
       const hasPaid = (payCountByUser[u.id] || 0) > 0;
       if (isExpired) expiredUsers++;
@@ -59,6 +65,7 @@ export async function POST(req: Request) {
     }
 
     const repeatRenewals = Object.values(payCountByUser).filter((c) => c >= 2).length;
+    const conversionRate = students.length ? Math.round((Object.keys(payCountByUser).length / students.length) * 100) : 0;
 
     return NextResponse.json({
       totalUsers: students.length,
@@ -67,7 +74,11 @@ export async function POST(req: Request) {
       activePaid,
       repeatRenewals,
       expiredUsers,
+      conversionRate,
       totalRevenueXaf,
+      rev24h,
+      rev48h,
+      rev7d,
       monthlyPlans,
       annualPlans,
       activeClasses,
@@ -75,4 +86,4 @@ export async function POST(req: Request) {
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || 'Failed to load stats' }, { status: 500 });
   }
-}
+          }
