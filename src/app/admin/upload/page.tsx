@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import AdminQuestionEditor from '@/components/AdminQuestionEditor';
-import { Camera, Image as ImageIcon, Sparkles, ArrowLeft, Trash2, ClipboardPaste, CheckCircle2 } from 'lucide-react';
+import { Camera, Image as ImageIcon, Sparkles, ArrowLeft, Trash2, ClipboardPaste, CheckCircle2, RefreshCw } from 'lucide-react';
 
 const shrink = (file: File): Promise<string> =>
   new Promise((res) => {
@@ -27,6 +27,8 @@ const shrink = (file: File): Promise<string> =>
 export default function AdminUploadPage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
+  const [stats, setStats] = useState<any>(null);
+  const [loadingStats, setLoadingStats] = useState(false);
   const [eduTypes, setEduTypes] = useState<any[]>([]);
   const [levels, setLevels] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
@@ -45,23 +47,38 @@ export default function AdminUploadPage() {
   const [publishing, setPublishing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  async function loadStats(phone: string) {
+    setLoadingStats(true);
+    try {
+      const res = await fetch('/api/admin/stats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone }),
+      });
+      if (res.ok) setStats(await res.json());
+    } finally {
+      setLoadingStats(false);
+    }
+  }
+
   useEffect(() => {
     const raw = localStorage.getItem('gce_user');
     if (!raw) { router.replace('/'); return; }
     const parsed = JSON.parse(raw);
     if (parsed.role !== 'admin') { router.replace('/dashboard'); return; }
     setUser(parsed);
+    loadStats(parsed.phone);
     supabase.from('education_types').select('*').then(({ data }) => data && setEduTypes(data));
   }, [router]);
-
-  useEffect(() => {
+    useEffect(() => {
     if (eduId) supabase.from('levels').select('*').eq('education_type_id', eduId).then(({ data }) => setLevels(data || []));
   }, [eduId]);
 
   useEffect(() => {
     if (levelId) supabase.from('departments').select('*').eq('level_id', levelId).then(({ data }) => setDepartments(data || []));
   }, [levelId]);
-    async function handlePhotos(files: FileList | null) {
+
+  async function handlePhotos(files: FileList | null) {
     if (!files) return;
     const out = await Promise.all(Array.from(files).map(shrink));
     setImages((p) => [...p, ...out]);
@@ -109,8 +126,8 @@ export default function AdminUploadPage() {
       C: String(rawOpts.C ?? rawOpts.c ?? ''),
       D: String(rawOpts.D ?? rawOpts.d ?? ''),
     };
-          }
-    function parseAndLoadJson(rawText: string, append = false) {
+        }
+      function parseAndLoadJson(rawText: string, append = false) {
     setMessage(null);
     try {
       const fixed = rawText.replace(/\]\s*\[/g, ',');
@@ -192,16 +209,64 @@ export default function AdminUploadPage() {
       }
     } catch { setMessage('Publish network error.'); }
     finally { setPublishing(false); }
-      }
-        if (!user) return null;
+  }
+
+  if (!user) return null;
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-      <button onClick={() => router.push('/dashboard')} className="flex items-center gap-1.5 text-xs text-slate-400">
-        <ArrowLeft className="w-4 h-4" /> Back to Dashboard
-      </button>
+      <div className="flex items-center justify-between">
+        <button onClick={() => router.push('/dashboard')} className="flex items-center gap-1.5 text-xs text-slate-400">
+          <ArrowLeft className="w-4 h-4" /> Back to Dashboard
+        </button>
+        <button
+          onClick={() => loadStats(user.phone)}
+          disabled={loadingStats}
+          className="flex items-center gap-1 text-xs text-emerald-400 font-semibold"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loadingStats ? 'animate-spin' : ''}`} />
+          {loadingStats ? 'Refreshing...' : 'Refresh Stats'}
+        </button>
+      </div>
 
-      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+      {stats && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <p className="text-[11px] text-slate-400">Total Users</p>
+            <p className="text-lg font-extrabold text-white">{stats.totalUsers}</p>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <p className="text-[11px] text-slate-400">New (24h)</p>
+            <p className="text-lg font-extrabold text-sky-400">+{stats.newLast24h}</p>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <p className="text-[11px] text-slate-400">Active Trials</p>
+            <p className="text-lg font-extrabold text-amber-400">{stats.activeTrials}</p>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <p className="text-[11px] text-slate-400">Active Paid</p>
+            <p className="text-lg font-extrabold text-emerald-400">{stats.activePaid}</p>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <p className="text-[11px] text-slate-400">Repeat Renewals</p>
+            <p className="text-lg font-extrabold text-purple-400">{stats.repeatRenewals}</p>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <p className="text-[11px] text-slate-400">Expired Users</p>
+            <p className="text-lg font-extrabold text-rose-400">{stats.expiredUsers}</p>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-emerald-900/60 p-3">
+            <p className="text-[11px] text-slate-400">Total Revenue</p>
+            <p className="text-base font-extrabold text-emerald-400">{Number(stats.totalRevenueXaf).toLocaleString()} XAF</p>
+            <p className="text-[10px] text-slate-400 mt-0.5">{stats.monthlyPlans} Mo • {stats.annualPlans} Yr</p>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3">
+            <p className="text-[11px] text-slate-400">Live Class Rooms</p>
+            <p className="text-lg font-extrabold text-amber-300">{stats.activeClasses}</p>
+          </div>
+        </div>
+      )}
+          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
         <h1 className="text-lg font-extrabold text-white">Snap &amp; Upload Past Paper</h1>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           <select value={eduId} onChange={(e) => { setEduId(e.target.value); setLevelId(''); setDeptId(''); }} className="rounded-xl bg-slate-800 border border-slate-700 p-2.5 text-white">
