@@ -27,10 +27,6 @@ const shrink = (file: File): Promise<string> =>
 export default function AdminUploadPage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
-  const [stats, setStats] = useState<any>(null);
-  const [showStats, setShowStats] = useState(false);
-  const [loadingStats, setLoadingStats] = useState(false);
-  const [statsError, setStatsError] = useState<string | null>(null);
   const [eduTypes, setEduTypes] = useState<any[]>([]);
   const [levels, setLevels] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
@@ -49,28 +45,6 @@ export default function AdminUploadPage() {
   const [publishing, setPublishing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  async function toggleStats() {
-    if (showStats) { setShowStats(false); return; }
-    setShowStats(true);
-    if (!user?.id) return;
-    setLoadingStats(true);
-    setStatsError(null);
-    try {
-      const res = await fetch('/api/admin/stats', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminUserId: user.id }),
-      });
-      const data = await res.json();
-      if (!res.ok) setStatsError(data.error || 'Could not load stats');
-      else setStats(data);
-    } catch {
-      setStatsError('Network error loading stats');
-    } finally {
-      setLoadingStats(false);
-    }
-  }
-
   useEffect(() => {
     const raw = localStorage.getItem('gce_user');
     if (!raw) { router.replace('/'); return; }
@@ -79,15 +53,15 @@ export default function AdminUploadPage() {
     setUser(parsed);
     supabase.from('education_types').select('*').then(({ data }) => data && setEduTypes(data));
   }, [router]);
-    useEffect(() => {
+
+  useEffect(() => {
     if (eduId) supabase.from('levels').select('*').eq('education_type_id', eduId).then(({ data }) => setLevels(data || []));
   }, [eduId]);
 
   useEffect(() => {
     if (levelId) supabase.from('departments').select('*').eq('level_id', levelId).then(({ data }) => setDepartments(data || []));
   }, [levelId]);
-
-  async function handlePhotos(files: FileList | null) {
+    async function handlePhotos(files: FileList | null) {
     if (!files) return;
     const out = await Promise.all(Array.from(files).map(shrink));
     setImages((p) => [...p, ...out]);
@@ -135,8 +109,9 @@ export default function AdminUploadPage() {
       C: String(rawOpts.C ?? rawOpts.c ?? ''),
       D: String(rawOpts.D ?? rawOpts.d ?? ''),
     };
-    }
-    function parseAndLoadJson(rawText: string, append = false) {
+  }
+
+  function parseAndLoadJson(rawText: string, append = false) {
     setMessage(null);
     try {
       const fixed = rawText.replace(/\]\s*\[/g, ',');
@@ -179,8 +154,7 @@ export default function AdminUploadPage() {
       setMessage('Could not read JSON. Make sure you copied the entire JSON block cleanly.');
     }
   }
-
-  async function handleClipboardPaste(append = false) {
+    async function handleClipboardPaste(append = false) {
     try {
       const text = await navigator.clipboard.readText();
       setJsonInput(text);
@@ -229,58 +203,14 @@ export default function AdminUploadPage() {
           <ArrowLeft className="w-4 h-4" /> Back to Dashboard
         </button>
         <button
-          onClick={toggleStats}
+          onClick={() => router.push('/admin/stats')}
           className="flex items-center gap-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 px-3 py-1.5 text-xs font-bold text-emerald-300"
         >
-          <BarChart3 className="w-3.5 h-3.5" />
-          {showStats ? 'Hide Stats' : 'Stats'}
+          <BarChart3 className="w-3.5 h-3.5" /> Stats
         </button>
       </div>
 
-      {showStats && (
-        <div className="rounded-2xl bg-slate-900 border border-emerald-500/30 p-3.5 space-y-3">
-          {loadingStats && <p className="text-center text-xs text-slate-400">Loading stats...</p>}
-          {statsError && <p className="text-center text-xs font-bold text-rose-400">{statsError}</p>}
-          {stats && !loadingStats && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-400">Total Users</p>
-                <p className="text-base font-extrabold text-white">{stats.totalUsers}</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-400">New (24h)</p>
-                <p className="text-base font-extrabold text-sky-400">+{stats.newLast24h}</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-400">Active Trials</p>
-                <p className="text-base font-extrabold text-amber-400">{stats.activeTrials}</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-400">Active Paid</p>
-                <p className="text-base font-extrabold text-emerald-400">{stats.activePaid}</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-400">Repeat Renewals</p>
-                <p className="text-base font-extrabold text-purple-400">{stats.repeatRenewals}</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-400">Expired Users</p>
-                <p className="text-base font-extrabold text-rose-400">{stats.expiredUsers}</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-emerald-900/60 p-2.5">
-                <p className="text-[11px] text-slate-400">Total Revenue</p>
-                <p className="text-sm font-extrabold text-emerald-400">{Number(stats.totalRevenueXaf).toLocaleString()} XAF</p>
-                <p className="text-[10px] text-slate-400">{stats.monthlyPlans} Mo • {stats.annualPlans} Yr</p>
-              </div>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-400">Live Class Rooms</p>
-                <p className="text-base font-extrabold text-amber-300">{stats.activeClasses}</p>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-                      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
         <h1 className="text-lg font-extrabold text-white">Snap &amp; Upload Past Paper</h1>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           <select value={eduId} onChange={(e) => { setEduId(e.target.value); setLevelId(''); setDeptId(''); }} className="rounded-xl bg-slate-800 border border-slate-700 p-2.5 text-white">
@@ -378,5 +308,4 @@ export default function AdminUploadPage() {
       )}
     </div>
   );
-      }
-    
+}
