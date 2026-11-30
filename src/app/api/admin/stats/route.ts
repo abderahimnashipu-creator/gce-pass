@@ -8,14 +8,13 @@ const supabaseAdmin = createClient(
 
 export async function POST(req: Request) {
   try {
-    const { phone } = await req.json();
-    if (!phone) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const { adminUserId } = await req.json();
+    if (!adminUserId) return NextResponse.json({ error: 'Missing admin ID' }, { status: 401 });
 
-    const cleanPhone = String(phone).replace(/\D/g, '');
     const { data: requester, error: authErr } = await supabaseAdmin
       .from('users')
       .select('role')
-      .eq('phone', cleanPhone)
+      .eq('id', adminUserId)
       .single();
 
     if (authErr || requester?.role !== 'admin') {
