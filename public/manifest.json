@@ -1,15 +1,22 @@
 {
   "name": "GCE Pass Cameroon",
   "short_name": "GCE Pass",
-  "description": "Cameroon GCE Past Questions & Verified Static Answers",
+  "description": "Cameroon GCE & TVEE Past Questions with Verified Static Answers & Offline Access",
   "start_url": "/dashboard",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#16a34a",
+  "background_color": "#022c22",
+  "theme_color": "#064e3b",
+  "orientation": "portrait",
   "icons": [
     {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
+      "src": "/icon",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/apple-icon",
+      "sizes": "180x180",
       "type": "image/png"
     }
   ]
