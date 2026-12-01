@@ -164,9 +164,9 @@ export default function PaperSelector({
             <button
               type="button"
               onClick={() => { setEduId(''); setLevelId(''); setDeptId(''); setSubjectId(''); setYear(''); setPaperId(''); }}
-              className="text-[11px] font-bold text-slate-400 hover:text-emerald-400"
+              className="rounded-lg bg-amber-500/20 border border-amber-400/60 px-2.5 py-1 text-xs font-extrabold text-amber-300 transition hover:bg-amber-500/30 active:scale-95"
             >
-              Reset
+              ↻ Reset
             </button>
           )}
           {isOffline && (
@@ -221,5 +221,4 @@ export default function PaperSelector({
       </div>
     </section>
   );
-                                                                                         }
-                                                                             
+}
