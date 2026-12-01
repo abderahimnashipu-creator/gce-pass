@@ -56,10 +56,10 @@ function getDeptTheme(name: string) {
   if (n.includes('art') || n.includes('law') || n.includes('human')) {
     return { code: 'ARTS', icon: '⚖️', bg: 'from-red-600 to-slate-900', isAll: false };
   }
-  const shortCode = name.split(/[\s-]+/).map((w) => w[0]).join('').slice(0, 4).toUpperCase() || 'DEPT';
+  const shortCode = name.split(/[\s-]+/).map((w) => w).join('').slice(0, 4).toUpperCase() || 'DEPT';
   return { code: shortCode, icon: '📘', bg: 'from-slate-700 to-slate-900', isAll: false };
-            }
-            export default function PaperSelector({
+}
+export default function PaperSelector({
   onSelectPaper,
 }: {
   onSelectPaper: (paper: any) => void;
@@ -77,6 +77,7 @@ function getDeptTheme(name: string) {
   const [subjectId, setSubjectId] = useState('');
   const [year, setYear] = useState('');
   const [paperId, setPaperId] = useState('');
+  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     setIsOffline(!navigator.onLine);
@@ -95,10 +96,7 @@ function getDeptTheme(name: string) {
     const cached = readCache(key);
     if (cached.length) setEduTypes(cached);
     supabase.from('education_types').select('*').order('name').then(({ data, error }) => {
-      if (!error && data) {
-        setEduTypes(data);
-        writeCache(key, data);
-      }
+      if (!error && data) { setEduTypes(data); writeCache(key, data); }
     });
   }, []);
 
@@ -141,231 +139,217 @@ function getDeptTheme(name: string) {
       if (!error && data) { setPapers(data); writeCache(key, data); }
     });
   }, [subjectId]);
-        const years = Array.from(new Set(papers.map((p) => p.year)));
+              const years = Array.from(new Set(papers.map((p) => p.year)));
   const yearPapers = papers.filter((p) => String(p.year) === String(year));
-  const selectedDept = departments.find((d) => d.id === deptId);
   const selectedSubject = subjects.find((s) => s.id === subjectId);
+  const selectedPaper = papers.find((p) => p.id === paperId);
   const allDept = departments.find((d) => getDeptTheme(d.name).isAll);
   const specialtyDepts = departments.filter((d) => !getDeptTheme(d.name).isAll);
 
+  const step = !eduId ? 1 : !levelId ? 2 : !deptId ? 3 : !subjectId ? 4 : 5;
+
+  function handleBack() {
+    if (step === 5) { setSubjectId(''); setYear(''); setPaperId(''); }
+    else if (step === 4) { setDeptId(''); }
+    else if (step === 3) { setLevelId(''); }
+    else if (step === 2) { setEduId(''); }
+  }
+
+  if (collapsed && selectedPaper && selectedSubject) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-900 border border-emerald-500/40 px-4 py-3">
+        <div className="min-w-0">
+          <div className="truncate text-xs font-extrabold text-white">
+            📘 {selectedSubject.code ? `${selectedSubject.code} - ` : ''}{selectedSubject.name}
+          </div>
+          <div className="text-[11px] text-emerald-300 font-semibold">
+            {selectedPaper.year} • Paper {selectedPaper.paper_number}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          className="shrink-0 rounded-xl bg-emerald-600/20 border border-emerald-500/40 px-3 py-1.5 text-xs font-bold text-emerald-300"
+        >
+          Change Paper
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <section className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-extrabold text-white">Select Your Past Paper</h2>
+    <section className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {step > 1 && (
+            <button
+              type="button"
+              onClick={handleBack}
+              className="rounded-lg bg-slate-800 border border-slate-700 px-2.5 py-1 text-xs font-bold text-slate-200"
+            >
+              ← Back
+            </button>
+          )}
+          <span className="text-xs font-extrabold text-emerald-400">Step {step} of 5</span>
+        </div>
         {isOffline && (
           <span className="rounded-full bg-amber-950 border border-amber-700 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-            Offline Mode
+            Offline
           </span>
         )}
       </div>
 
-      <div className="space-y-1.5">
-        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">1. Education Type</label>
-        <div className="grid grid-cols-2 gap-2">
-          {eduTypes.map((e) => (
-            <button
-              key={e.id}
-              type="button"
-              onClick={() => setEduId(e.id)}
-              className={`rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition ${
-                eduId === e.id
-                  ? 'border-emerald-400 bg-emerald-600/25 text-white shadow-sm'
-                  : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-slate-500'
-              }`}
-            >
-              {e.name}
-            </button>
-          ))}
+      {step === 1 && (
+        <div className="space-y-2.5">
+          <h2 className="text-sm font-extrabold text-white">Choose Education Type</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {eduTypes.map((e) => (
+              <button
+                key={e.id}
+                type="button"
+                onClick={() => setEduId(e.id)}
+                className="rounded-2xl border border-slate-700 bg-slate-800/90 p-4 text-left text-sm font-extrabold text-white hover:border-emerald-400 active:scale-[0.99]"
+              >
+                {e.name}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
-      {eduId && (
-        <div className="space-y-1.5">
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">2. Level</label>
-          <div className="flex flex-wrap gap-2">
+      {step === 2 && (
+        <div className="space-y-2.5">
+          <h2 className="text-sm font-extrabold text-white">Choose Your Level</h2>
+          <div className="grid grid-cols-1 gap-2.5">
             {levels.map((l) => (
               <button
                 key={l.id}
                 type="button"
                 disabled={!l.is_active}
                 onClick={() => setLevelId(l.id)}
-                className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-40 ${
-                  levelId === l.id
-                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-500'
-                }`}
+                className="rounded-2xl border border-slate-700 bg-slate-800/90 p-4 text-left text-sm font-extrabold text-white hover:border-amber-400 disabled:opacity-40"
               >
-                {l.name} {!l.is_active ? '(Soon)' : ''}
+                {l.name} {!l.is_active ? '(Coming Soon)' : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+                                            {step === 3 && (
+        <div className="space-y-2.5">
+          <h2 className="text-sm font-extrabold text-white">Choose Your Department</h2>
+          {allDept && (
+            <button
+              type="button"
+              onClick={() => setDeptId(allDept.id)}
+              className="w-full text-left rounded-2xl bg-gradient-to-r from-indigo-600 via-emerald-700 to-teal-800 p-3.5 border border-emerald-400/40 shadow-md active:scale-[0.99]"
+            >
+              <div className="flex items-center justify-between">
+                <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950">
+                  🌐 ALL SPECIALTIES
+                </span>
+                <span className="text-lg">📚</span>
+              </div>
+              <div className="mt-1.5 text-sm font-extrabold text-white">{allDept.name}</div>
+              <div className="text-[11px] text-emerald-100/85">Shared subjects (English, Math, Law, etc.)</div>
+            </button>
+          )}
+          <div className="grid grid-cols-2 gap-2.5">
+            {specialtyDepts.map((d) => {
+              const theme = getDeptTheme(d.name);
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => setDeptId(d.id)}
+                  className="overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-800/90 text-left shadow active:scale-[0.98]"
+                >
+                  <div className={`flex items-center justify-between bg-gradient-to-br ${theme.bg} px-3 py-2`}>
+                    <span className="text-xs font-black text-white">{theme.code}</span>
+                    <span className="text-lg">{theme.icon}</span>
+                  </div>
+                  <div className="p-2.5">
+                    <div className="line-clamp-2 text-xs font-bold leading-snug text-slate-100">{d.name}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {step === 4 && (
+        <div className="space-y-2.5">
+          <h2 className="text-sm font-extrabold text-white">Choose Your Subject</h2>
+          <div className="grid grid-cols-1 gap-2">
+            {subjects.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSubjectId(s.id)}
+                className="flex items-center justify-between rounded-xl border border-slate-700 bg-slate-800/90 p-3.5 text-left hover:border-emerald-400/60"
+              >
+                <span className="text-xs font-bold text-slate-100 pr-2">{s.name}</span>
+                {s.code && (
+                  <span className="shrink-0 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">
+                    {s.code}
+                  </span>
+                )}
               </button>
             ))}
           </div>
         </div>
       )}
 
-      {levelId && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">3. Department</label>
-            {selectedDept && (
-              <button
-                type="button"
-                onClick={() => { setDeptId(''); setSubjectId(''); setYear(''); setPaperId(''); }}
-                className="text-[11px] font-bold text-emerald-400 hover:underline"
-              >
-                Change
-              </button>
-            )}
-          </div>
-
-          {selectedDept ? (
-            <div className={`flex items-center justify-between rounded-xl bg-gradient-to-r ${getDeptTheme(selectedDept.name).bg} p-3 border border-emerald-400/50`}>
-              <div className="flex items-center gap-2.5">
-                <span className="text-xl">{getDeptTheme(selectedDept.name).icon}</span>
-                <div>
-                  <div className="text-xs font-extrabold text-white">{selectedDept.name}</div>
-                  <div className="text-[10px] text-white/75">Selected Department</div>
-                </div>
-              </div>
-              <span className="rounded-lg bg-black/35 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
-                {getDeptTheme(selectedDept.name).code}
-              </span>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {allDept && (
+      {step === 5 && (
+        <div className="space-y-3">
+          <h2 className="text-sm font-extrabold text-white">
+            {selectedSubject?.code ? `${selectedSubject.code} — ` : ''}{selectedSubject?.name}
+          </h2>
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-bold uppercase text-slate-400">Select Year</label>
+            <div className="flex flex-wrap gap-2">
+              {years.map((yr) => (
                 <button
+                  key={yr}
                   type="button"
-                  onClick={() => setDeptId(allDept.id)}
-                  className="w-full text-left rounded-2xl bg-gradient-to-r from-indigo-600 via-emerald-700 to-teal-800 p-3.5 border border-emerald-400/40 shadow-md transition active:scale-[0.99]"
+                  onClick={() => { setYear(String(yr)); setPaperId(''); }}
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-extrabold ${
+                    String(year) === String(yr)
+                      ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                      : 'border-slate-700 bg-slate-800 text-slate-200'
+                  }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950">
-                      🌐 ALL SPECIALTIES
-                    </span>
-                    <span className="text-lg">📚</span>
-                  </div>
-                  <div className="mt-1.5 text-sm font-extrabold text-white">{allDept.name}</div>
-                  <div className="text-[11px] text-emerald-100/85">Shared core subjects (English, Math, Entrepreneurship, Law, etc.)</div>
-                </button>
-              )}
-
-              <div className="grid grid-cols-2 gap-2.5">
-                {specialtyDepts.map((d) => {
-                  const theme = getDeptTheme(d.name);
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => setDeptId(d.id)}
-                      className="group overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-800/90 text-left shadow transition hover:border-emerald-400/60 active:scale-[0.98]"
-                    >
-                      <div className={`flex items-center justify-between bg-gradient-to-br ${theme.bg} px-3 py-2.5`}>
-                        <span className="text-sm font-black tracking-tight text-white">{theme.code}</span>
-                        <span className="text-xl">{theme.icon}</span>
-                      </div>
-                      <div className="p-2.5">
-                        <div className="line-clamp-2 text-xs font-bold leading-snug text-slate-100">{d.name}</div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-                    {deptId && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">4. Subject</label>
-            {selectedSubject && (
-              <button
-                type="button"
-                onClick={() => { setSubjectId(''); setYear(''); setPaperId(''); }}
-                className="text-[11px] font-bold text-emerald-400 hover:underline"
-              >
-                Change
-              </button>
-            )}
-          </div>
-
-          {selectedSubject ? (
-            <div className="flex items-center justify-between rounded-xl border border-emerald-500/40 bg-slate-800 p-3">
-              <div className="text-xs font-extrabold text-white">
-                {selectedSubject.code ? `${selectedSubject.code} — ` : ''}{selectedSubject.name}
-              </div>
-              <span className="text-[11px] font-bold text-emerald-400">✓</span>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {subjects.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSubjectId(s.id)}
-                  className="flex items-center justify-between rounded-xl border border-slate-700 bg-slate-800/90 p-3 text-left transition hover:border-emerald-400/60 active:scale-[0.99]"
-                >
-                  <span className="text-xs font-bold text-slate-100 pr-2">{s.name}</span>
-                  {s.code && (
-                    <span className="shrink-0 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">
-                      {s.code}
-                    </span>
-                  )}
+                  {yr}
                 </button>
               ))}
             </div>
+          </div>
+
+          {year && (
+            <div className="space-y-1.5 pt-1">
+              <label className="block text-[11px] font-bold uppercase text-slate-400">Select Paper</label>
+              <div className="grid grid-cols-3 gap-2">
+                {yearPapers.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setPaperId(p.id);
+                      setCollapsed(true);
+                      const label = selectedSubject ? `${selectedSubject.code ? `${selectedSubject.code} - ` : ''}${selectedSubject.name}` : 'General Practice';
+                      onSelectPaper({ ...p, subject_name: label });
+                    }}
+                    className="rounded-xl border border-amber-400/50 bg-amber-400 py-2.5 text-center text-xs font-extrabold text-slate-950 active:scale-95"
+                  >
+                    Paper {p.paper_number}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
-        </div>
-      )}
-
-      {subjectId && (
-        <div className="space-y-1.5">
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">5. Year</label>
-          <div className="flex flex-wrap gap-2">
-            {years.map((yr) => (
-              <button
-                key={yr}
-                type="button"
-                onClick={() => { setYear(String(yr)); setPaperId(''); }}
-                className={`rounded-xl border px-3.5 py-2 text-xs font-extrabold transition ${
-                  String(year) === String(yr)
-                    ? 'border-emerald-400 bg-emerald-500 text-slate-950'
-                    : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-slate-500'
-                }`}
-              >
-                {yr}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {year && (
-        <div className="space-y-1.5">
-          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">6. Paper</label>
-          <div className="grid grid-cols-3 gap-2">
-            {yearPapers.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  setPaperId(p.id);
-                  const subj = subjects.find((s) => s.id === subjectId);
-                  const subjLabel = subj ? `${subj.code ? `${subj.code} - ` : ''}${subj.name}` : 'General Practice';
-                  onSelectPaper({ ...p, subject_name: subjLabel });
-                }}
-                className={`rounded-xl border py-2.5 px-2 text-center text-xs font-extrabold transition ${
-                  paperId === p.id
-                    ? 'border-amber-400 bg-amber-400 text-slate-950'
-                    : 'border-slate-700 bg-slate-800 text-white hover:border-emerald-400'
-                }`}
-              >
-                Paper {p.paper_number}
-              </button>
-            ))}
-          </div>
         </div>
       )}
     </section>
   );
-            }
+}
