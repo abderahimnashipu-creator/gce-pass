@@ -18,6 +18,39 @@ function writeCache(key: string, data: any[]) {
   } catch {}
 }
 
+function formatEduLabel(name: string) {
+  const n = name.toLowerCase();
+  if (n.includes('tech') || n.includes('tvee')) return `⚙️ ${name}`;
+  if (n.includes('gen')) return `📘 ${name}`;
+  return `🎓 ${name}`;
+}
+
+function formatLevelLabel(name: string, isActive: boolean) {
+  const n = name.toLowerCase();
+  const suffix = !isActive ? ' (Soon)' : '';
+  if (n.includes('inter')) return `🏅 ${name} (Technical Form 5)${suffix}`;
+  if (n.includes('ordinary') || n.includes('o-level')) return `📗 ${name} (General Form 5)${suffix}`;
+  if (n.includes('adv') || n.includes('a-level')) return `🎓 ${name}${suffix}`;
+  return `📊 ${name}${suffix}`;
+}
+
+function formatDeptLabel(name: string) {
+  const n = name.toLowerCase();
+  if (n.includes('all specialties') || n.includes('shared')) return `🌐 ${name}`;
+  if (n.includes('acc') || n.includes('account')) return `📊 ${name}`;
+  if (n.includes('act') || n.includes('admin')) return `🗂️ ${name}`;
+  if (n.includes('arm') || n.includes('auto')) return `🔧 ${name}`;
+  if (n.includes('ce-bc') || n.includes('building')) return `🏗️ ${name}`;
+  if (n.includes('cj') || n.includes('carpent')) return `🪚 ${name}`;
+  if (n.includes('eps') || n.includes('electr')) return `⚡ ${name}`;
+  if (n.includes('fde') || n.includes('fashion')) return `✂️ ${name}`;
+  if (n.includes('home')) return `🏠 ${name}`;
+  if (n.includes('mktg') || n.includes('market')) return `📈 ${name}`;
+  if (n.includes('science') || n.includes('ict')) return `🔬 ${name}`;
+  if (n.includes('art') || n.includes('law')) return `⚖️ ${name}`;
+  return `🏛️ ${name}`;
+}
+
 export default function PaperSelector({
   onSelectPaper,
 }: {
@@ -36,8 +69,7 @@ export default function PaperSelector({
   const [subjectId, setSubjectId] = useState('');
   const [year, setYear] = useState('');
   const [paperId, setPaperId] = useState('');
-
-  useEffect(() => {
+    useEffect(() => {
     setIsOffline(!navigator.onLine);
     const goOffline = () => setIsOffline(true);
     const goOnline = () => setIsOffline(false);
@@ -54,10 +86,7 @@ export default function PaperSelector({
     const cached = readCache(key);
     if (cached.length) setEduTypes(cached);
     supabase.from('education_types').select('*').order('name').then(({ data, error }) => {
-      if (!error && data) {
-        setEduTypes(data);
-        writeCache(key, data);
-      }
+      if (!error && data) { setEduTypes(data); writeCache(key, data); }
     });
   }, []);
 
@@ -65,12 +94,26 @@ export default function PaperSelector({
     if (!eduId) return;
     setLevelId(''); setDeptId(''); setSubjectId(''); setYear(''); setPaperId('');
     const key = `gce_cache_levels_${eduId}`;
-    setLevels(readCache(key));
+    const applyAutoLevel = (list: any[]) => {
+      const selectedEdu = eduTypes.find((e) => e.id === eduId);
+      const isTech = selectedEdu?.name?.toLowerCase().includes('tech');
+      const filtered = isTech
+        ? list.filter((l) => !l.name.toLowerCase().includes('ordinary'))
+        : list;
+      setLevels(filtered);
+      const preferred = filtered.find((l) =>
+        l.is_active && (isTech ? l.name.toLowerCase().includes('inter') : l.name.toLowerCase().includes('ordinary'))
+      );
+      if (preferred) setLevelId(preferred.id);
+    };
+    const cached = readCache(key);
+    if (cached.length) applyAutoLevel(cached);
     supabase.from('levels').select('*').eq('education_type_id', eduId).order('name').then(({ data, error }) => {
-      if (!error && data) { setLevels(data); writeCache(key, data); }
+      if (!error && data) { writeCache(key, data); applyAutoLevel(data); }
     });
-  }, [eduId]);
-    useEffect(() => {
+  }, [eduId, eduTypes]);
+
+  useEffect(() => {
     if (!levelId) return;
     setDeptId(''); setSubjectId(''); setYear(''); setPaperId('');
     const key = `gce_cache_depts_${levelId}`;
@@ -103,39 +146,60 @@ export default function PaperSelector({
   const years = Array.from(new Set(papers.map((p) => p.year)));
   const yearPapers = papers.filter((p) => String(p.year) === String(year));
 
+  const getSelectStyle = (active: boolean, filled: boolean) =>
+    `rounded-xl bg-slate-800 border p-3 text-sm text-white transition disabled:opacity-40 ${
+      active
+        ? 'border-emerald-400 ring-1 ring-emerald-400/30'
+        : filled
+        ? 'border-emerald-600/50 bg-slate-800/90'
+        : 'border-slate-700'
+    }`;
+
   return (
     <section className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-bold text-white">Select Your Past Paper</h2>
-        {isOffline && (
-          <span className="rounded-full bg-amber-950 border border-amber-700 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-            Offline Mode
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {eduId && (
+            <button
+              type="button"
+              onClick={() => { setEduId(''); setLevelId(''); setDeptId(''); setSubjectId(''); setYear(''); setPaperId(''); }}
+              className="text-[11px] font-bold text-slate-400 hover:text-emerald-400"
+            >
+              Reset
+            </button>
+          )}
+          {isOffline && (
+            <span className="rounded-full bg-amber-950 border border-amber-700 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+              Offline Mode
+            </span>
+          )}
+        </div>
       </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <select value={eduId} onChange={(e) => setEduId(e.target.value)} className="rounded-xl bg-slate-800 border border-slate-700 p-3 text-sm text-white">
-          <option value="">1. Education Type</option>
-          {eduTypes.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+        <select value={eduId} onChange={(e) => setEduId(e.target.value)} className={getSelectStyle(!eduId, !!eduId)}>
+          <option value="">🎓 1. Education Type</option>
+          {eduTypes.map((e) => <option key={e.id} value={e.id}>{formatEduLabel(e.name)}</option>)}
         </select>
 
-        <select value={levelId} onChange={(e) => setLevelId(e.target.value)} disabled={!eduId} className="rounded-xl bg-slate-800 border border-slate-700 p-3 text-sm text-white disabled:opacity-40">
-          <option value="">2. Level</option>
-          {levels.map((l) => <option key={l.id} value={l.id} disabled={!l.is_active}>{l.name} {!l.is_active ? '(Soon)' : ''}</option>)}
+        <select value={levelId} onChange={(e) => setLevelId(e.target.value)} disabled={!eduId} className={getSelectStyle(!!eduId && !levelId, !!levelId)}>
+          <option value="">📊 2. Level</option>
+          {levels.map((l) => <option key={l.id} value={l.id} disabled={!l.is_active}>{formatLevelLabel(l.name, l.is_active)}</option>)}
         </select>
 
-        <select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={!levelId} className="rounded-xl bg-slate-800 border border-slate-700 p-3 text-sm text-white disabled:opacity-40">
-          <option value="">3. Department</option>
-          {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        <select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={!levelId} className={getSelectStyle(!!levelId && !deptId, !!deptId)}>
+          <option value="">🏛️ 3. Department</option>
+          {departments.map((d) => <option key={d.id} value={d.id}>{formatDeptLabel(d.name)}</option>)}
         </select>
 
-        <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} disabled={!deptId} className="rounded-xl bg-slate-800 border border-slate-700 p-3 text-sm text-white disabled:opacity-40">
-          <option value="">4. Subject</option>
+        <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} disabled={!deptId} className={getSelectStyle(!!deptId && !subjectId, !!subjectId)}>
+          <option value="">📚 4. Subject</option>
           {subjects.map((s) => <option key={s.id} value={s.id}>{s.code ? `${s.code} - ` : ''}{s.name}</option>)}
         </select>
 
-        <select value={year} onChange={(e) => { setYear(e.target.value); setPaperId(''); }} disabled={!subjectId} className="rounded-xl bg-slate-800 border border-slate-700 p-3 text-sm text-white disabled:opacity-40">
-          <option value="">5. Year</option>
+        <select value={year} onChange={(e) => { setYear(e.target.value); setPaperId(''); }} disabled={!subjectId} className={getSelectStyle(!!subjectId && !year, !!year)}>
+          <option value="">📅 5. Year</option>
           {years.map((yr) => <option key={yr} value={yr}>{yr}</option>)}
         </select>
 
@@ -149,12 +213,13 @@ export default function PaperSelector({
             if (found) onSelectPaper({ ...found, subject_name: subjLabel });
           }}
           disabled={!year}
-          className="rounded-xl bg-slate-800 border border-slate-700 p-3 text-sm text-white disabled:opacity-40"
+          className={getSelectStyle(!!year && !paperId, !!paperId)}
         >
-          <option value="">6. Paper (1, 2 or 3)</option>
+          <option value="">📝 6. Paper (1, 2 or 3)</option>
           {yearPapers.map((p) => <option key={p.id} value={p.id}>Paper {p.paper_number}</option>)}
         </select>
       </div>
     </section>
   );
-}
+                                                                                         }
+                                                                             
