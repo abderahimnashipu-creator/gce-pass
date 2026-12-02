@@ -27,15 +27,25 @@ export async function POST(req: Request) {
     const t48h = new Date(nowMs - 48 * 60 * 60 * 1000).toISOString();
     const t7d = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const [usersRes, paymentsRes, classesRes] = await Promise.allSettled([
+    await Promise.allSettled([
+      supabaseAdmin.from('active_battles').delete().lt('expires_at', now),
+      supabaseAdmin.from('battle_history_logs').delete().lt('created_at', t7d),
+    ]);
+
+    const [usersRes, paymentsRes, classesRes, liveGroupsRes, groups24hRes, groups7dRes] = await Promise.allSettled([
       supabaseAdmin.from('users').select('id, role, created_at, subscription_expires_at'),
       supabaseAdmin.from('payments').select('user_id, amount, status, created_at'),
       supabaseAdmin.from('class_sessions').select('*', { count: 'exact', head: true }).gt('expires_at', now),
+      supabaseAdmin.from('active_battles').select('room_code', { count: 'exact', head: true }).gt('expires_at', now),
+      supabaseAdmin.from('battle_history_logs').select('id', { count: 'exact', head: true }).gte('created_at', t24h),
+      supabaseAdmin.from('battle_history_logs').select('id', { count: 'exact', head: true }).gte('created_at', t7d),
     ]);
-
-    const users = usersRes.status === 'fulfilled' ? usersRes.value.data || [] : [];
+        const users = usersRes.status === 'fulfilled' ? usersRes.value.data || [] : [];
     const payments = paymentsRes.status === 'fulfilled' ? paymentsRes.value.data || [] : [];
     const activeClasses = classesRes.status === 'fulfilled' ? classesRes.value.count || 0 : 0;
+    const activeStudyGroups = liveGroupsRes.status === 'fulfilled' ? liveGroupsRes.value.count || 0 : 0;
+    const studyGroups24h = groups24hRes.status === 'fulfilled' ? groups24hRes.value.count || 0 : 0;
+    const studyGroups7d = groups7dRes.status === 'fulfilled' ? groups7dRes.value.count || 0 : 0;
 
     const paidList = payments.filter((p: any) => String(p.status).toUpperCase() === 'SUCCESSFUL');
     const payCountByUser: Record<string, number> = {};
@@ -82,8 +92,11 @@ export async function POST(req: Request) {
       monthlyPlans,
       annualPlans,
       activeClasses,
+      activeStudyGroups,
+      studyGroups24h,
+      studyGroups7d,
     });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || 'Failed to load stats' }, { status: 500 });
   }
-          }
+}
