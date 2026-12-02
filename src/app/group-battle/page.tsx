@@ -33,31 +33,32 @@ interface TurnFeedback {
   explanation: string;
 }
 
-function saveMissedQuestionToBank(q: any, subjectTitle: string, chosen: string) {
+function saveMissedQuestionToBank(q: any, subjectTitle: string) {
   try {
     const key = 'gce_pass_mistake_bank_v1';
     const raw = localStorage.getItem(key);
     const list = raw ? JSON.parse(raw) : [];
     if (Array.isArray(list) && !list.some((item: any) => item.id === q.id)) {
-      list.unshift({
+      list.push({
         id: q.id,
-        subject: subjectTitle,
-        year: q.year || 'Mixed',
-        question_number: q.question_number,
+        subjectName: subjectTitle,
         question_text: q.question_text,
-        option_a: q.option_a,
-        option_b: q.option_b,
-        option_c: q.option_c,
-        option_d: q.option_d,
+        options: {
+          A: q.option_a || '',
+          B: q.option_b || '',
+          C: q.option_c || '',
+          D: q.option_d || '',
+        },
         static_correct_answer: q.static_correct_answer,
-        static_explanation: q.static_explanation,
-        user_answer: chosen,
-        saved_at: new Date().toISOString(),
+        static_explanation: q.static_explanation || '',
+        diagram_url: q.diagram_url ?? null,
+        savedAt: Date.now(),
       });
-      localStorage.setItem(key, JSON.stringify(list.slice(0, 200)));
+      localStorage.setItem(key, JSON.stringify(list.slice(-300)));
     }
   } catch {}
 }
+
 export default function GroupBattlePage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
@@ -255,7 +256,7 @@ export default function GroupBattlePage() {
           setTurnIndex(payload.nextTurnIndex);
           setTurnSecondsLeft(30);
         }
-      }, 6000);
+      }, 12000);
     });
 
     ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
