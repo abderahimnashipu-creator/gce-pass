@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { isSubscriptionActive } from '@/lib/offlineCache';
 import {
-  Swords,
   ArrowLeft,
   Users,
   Trophy,
@@ -15,8 +14,6 @@ import {
   CheckCircle2,
   XCircle,
   Sparkles,
-  Lock,
-  Globe,
 } from 'lucide-react';
 
 interface Player {
@@ -58,22 +55,24 @@ function saveMissedQuestionToBank(q: any, subjectTitle: string, chosen: string) 
       });
       localStorage.setItem(key, JSON.stringify(list.slice(0, 200)));
     }
-  } catch {
-    // Ignore storage error
-  }
+  } catch {}
 }
 export default function GroupBattlePage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [playerName, setPlayerName] = useState('');
+  const [lobbyTab, setLobbyTab] = useState<'host' | 'join'>('host');
   const [phase, setPhase] = useState<'lobby' | 'waiting' | 'playing' | 'finished'>('lobby');
 
+  const [eduTypes, setEduTypes] = useState<any[]>([]);
   const [levels, setLevels] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
   const [papers, setPapers] = useState<any[]>([]);
   const [openRooms, setOpenRooms] = useState<any[]>([]);
   const [activeRoomCount, setActiveRoomCount] = useState(0);
+
+  const [selectedEdu, setSelectedEdu] = useState('');
   const [selectedLevel, setSelectedLevel] = useState('');
   const [selectedDept, setSelectedDept] = useState('');
   const [selectedSubject, setSelectedSubject] = useState('');
@@ -96,8 +95,7 @@ export default function GroupBattlePage() {
   const [turnSecondsLeft, setTurnSecondsLeft] = useState(30);
   const [feedback, setFeedback] = useState<TurnFeedback | null>(null);
   const [showSurrenderConfirm, setShowSurrenderConfirm] = useState(false);
-
-  const channelRef = useRef<any>(null);
+    const channelRef = useRef<any>(null);
   const stateRef = useRef({
     players: [] as Player[],
     deck: [] as any[],
@@ -109,7 +107,8 @@ export default function GroupBattlePage() {
     subjectTitle: '',
     userId: '',
   });
-      useEffect(() => {
+
+  useEffect(() => {
     stateRef.current = {
       players,
       deck,
@@ -132,6 +131,7 @@ export default function GroupBattlePage() {
       });
       const data = await res.json();
       if (res.ok) {
+        setEduTypes(data.eduTypes || []);
         setLevels(data.levels || []);
         setDepartments(data.departments || []);
         setSubjects(data.subjects || []);
@@ -139,17 +139,12 @@ export default function GroupBattlePage() {
         setOpenRooms(data.openRooms || []);
         setActiveRoomCount(data.activeRoomCount || 0);
       }
-    } catch {
-      // Ignore network hiccup
-    }
+    } catch {}
   }, []);
 
   useEffect(() => {
     const raw = localStorage.getItem('gce_user');
-    if (!raw) {
-      router.replace('/');
-      return;
-    }
+    if (!raw) { router.replace('/'); return; }
     const parsed = JSON.parse(raw);
     if (parsed.role !== 'admin' && !isSubscriptionActive(parsed.subscription_expires_at)) {
       router.replace('/dashboard');
@@ -160,15 +155,13 @@ export default function GroupBattlePage() {
     if (savedNick) setPlayerName(savedNick);
     fetchLobbyData(parsed.id);
   }, [router, fetchLobbyData]);
-
-  useEffect(() => {
+                            useEffect(() => {
     return () => {
-      if (channelRef.current) {
-        supabase.removeChannel(channelRef.current);
-      }
+      if (channelRef.current) supabase.removeChannel(channelRef.current);
     };
   }, []);
-      const endBattle = useCallback(async (finalPlayers: Player[]) => {
+
+  const endBattle = useCallback(async (finalPlayers: Player[]) => {
     if (stateRef.current.phase === 'finished') return;
     setPlayers(finalPlayers);
     setPhase('finished');
@@ -196,18 +189,10 @@ export default function GroupBattlePage() {
   }
 
   function connectToRoomChannel(
-    code: string,
-    myId: string,
-    myName: string,
-    hostFlag: boolean,
-    initialDeck: any[],
-    durationMins: number,
-    subj: string,
-    yrs: string
+    code: string, myId: string, myName: string, hostFlag: boolean,
+    initialDeck: any[], durationMins: number, subj: string, yrs: string
   ) {
-    if (channelRef.current) {
-      supabase.removeChannel(channelRef.current);
-    }
+    if (channelRef.current) supabase.removeChannel(channelRef.current);
 
     const ch = supabase.channel(`gce-battle-${code}`, {
       config: { presence: { key: myId }, broadcast: { self: true } },
@@ -297,17 +282,17 @@ export default function GroupBattlePage() {
     if (initialDeck.length > 0) setDeck(initialDeck);
     setMatchSecondsLeft(durationMins * 60);
     setPhase('waiting');
-                       }
+                 }
     async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
     const cleanName = playerName.trim();
     if (cleanName.length < 2) {
-      setError('Enter your name or nickname (at least 2 letters).');
+      setError('Enter your name or nickname at the top first!');
       return;
     }
     if (!selectedSubject || selectedPaperIds.length === 0) {
-      setError('Select a subject and tick at least 1 year.');
+      setError('Select a subject and tap at least 1 year.');
       return;
     }
     setLoading(true);
@@ -339,17 +324,11 @@ export default function GroupBattlePage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Could not create battle room.');
+        setError(data.error || 'Could not create study room.');
       } else {
         connectToRoomChannel(
-          data.room_code,
-          user.id,
-          cleanName,
-          true,
-          data.questions,
-          data.duration_minutes,
-          title,
-          yrsText
+          data.room_code, user.id, cleanName, true,
+          data.questions, data.duration_minutes, title, yrsText
         );
       }
     } catch {
@@ -389,14 +368,8 @@ export default function GroupBattlePage() {
         setError(data.error || 'Unable to join room.');
       } else {
         connectToRoomChannel(
-          data.room.room_code,
-          user.id,
-          cleanName,
-          false,
-          [],
-          data.room.duration_minutes,
-          data.room.subject_title,
-          data.room.years_label
+          data.room.room_code, user.id, cleanName, false,
+          [], data.room.duration_minutes, data.room.subject_title, data.room.years_label
         );
       }
     } catch {
@@ -432,7 +405,7 @@ export default function GroupBattlePage() {
       },
     });
     setLoading(false);
-    }
+  }
     const submitAnswer = useCallback(async (chosenOption: string) => {
     const s = stateRef.current;
     if (s.phase !== 'playing' || !channelRef.current) return;
@@ -477,18 +450,12 @@ export default function GroupBattlePage() {
   async function handleSurrender() {
     if (!channelRef.current || !user) return;
     const wasActive = players[turnIndex]?.id === user.id;
-    const updated = players.map((p) =>
-      p.id === user.id ? { ...p, surrendered: true } : p
-    );
+    const updated = players.map((p) => (p.id === user.id ? { ...p, surrendered: true } : p));
     const nextTurn = getNextActiveTurn(turnIndex, updated);
     await channelRef.current.send({
       type: 'broadcast',
       event: 'player_surrender',
-      payload: {
-        players: updated,
-        wasActiveTurn: wasActive,
-        nextTurnIndex: nextTurn,
-      },
+      payload: { players: updated, wasActiveTurn: wasActive, nextTurnIndex: nextTurn },
     });
     if (channelRef.current) supabase.removeChannel(channelRef.current);
     router.push('/dashboard');
@@ -498,19 +465,14 @@ export default function GroupBattlePage() {
     if (phase !== 'playing') return;
     const timer = setInterval(() => {
       setMatchSecondsLeft((prev) => {
-        if (prev <= 1) {
-          endBattle(stateRef.current.players);
-          return 0;
-        }
+        if (prev <= 1) { endBattle(stateRef.current.players); return 0; }
         return prev - 1;
       });
       setTurnSecondsLeft((prev) => {
         if (feedback) return prev;
         if (prev <= 1) {
           const activeP = stateRef.current.players[stateRef.current.turnIndex];
-          if (activeP && activeP.id === stateRef.current.userId) {
-            submitAnswer('TIMEOUT');
-          }
+          if (activeP && activeP.id === stateRef.current.userId) submitAnswer('TIMEOUT');
           return 30;
         }
         return prev - 1;
@@ -518,9 +480,9 @@ export default function GroupBattlePage() {
     }, 1000);
     return () => clearInterval(timer);
   }, [phase, feedback, endBattle, submitAnswer]);
-    function shareWhatsAppInvite() {
+            function shareWhatsAppInvite() {
     const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    const msg = `⚔️ Join my GCE Study Battle on GCE Pass Cameroon!\n\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👥 Need 5 players (${players.length}/5 joined)\n\nOpen Study Battle here:\n${siteUrl}/group-battle`;
+    const msg = `🏆 Join my GCE Study Group on GCE Pass Cameroon!\n\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👥 Need 5 players (${players.length}/5 joined)\n\nOpen Study Group here:\n${siteUrl}/group-battle`;
     window.location.href = 'whatsapp://send?text=' + encodeURIComponent(msg);
   }
 
@@ -529,12 +491,19 @@ export default function GroupBattlePage() {
     const lines = sorted
       .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}: ${p.score} pts${p.surrendered ? ' (Surrendered)' : ''}`)
       .join('\n');
-    const msg = `🏆 GCE Study Battle Results — ${subjectTitle}!\n\nChampion: ${winner?.name} 👑\n\n${lines}\n\nRevise with friends on GCE Pass Cameroon!`;
+    const msg = `🏆 GCE Study Group Results — ${subjectTitle}!\n\nChampion: ${winner?.name} 👑\n\n${lines}\n\nRevise with friends on GCE Pass Cameroon!`;
     window.location.href = 'whatsapp://send?text=' + encodeURIComponent(msg);
   }
 
   if (!user) return null;
 
+  const selectedEduObj = eduTypes.find((e) => e.id === selectedEdu);
+  const isTechEdu = selectedEduObj?.name?.toLowerCase().includes('tech');
+  const filteredLevels = levels.filter((l) => {
+    if (l.education_type_id !== selectedEdu) return false;
+    if (isTechEdu && l.name.toLowerCase().includes('ordinary')) return false;
+    return l.is_active !== false;
+  });
   const filteredDepts = departments.filter((d) => d.level_id === selectedLevel);
   const filteredSubjects = subjects.filter((s) => s.department_id === selectedDept);
   const subjectPapers = papers.filter((p) => p.subject_id === selectedSubject);
@@ -558,7 +527,7 @@ export default function GroupBattlePage() {
           >
             <ArrowLeft className="w-4 h-4" /> Dashboard
           </button>
-          <span className="text-xs font-semibold text-emerald-400 bg-emerald-950/60 border border-emerald-700/40 px-3 py-1 rounded-full">
+          <span className="text-xs font-semibold text-teal-400 bg-teal-950/60 border border-teal-700/40 px-3 py-1 rounded-full">
             Live Rooms: {activeRoomCount}/100
           </span>
         </div>
@@ -569,19 +538,18 @@ export default function GroupBattlePage() {
           {error}
         </div>
       )}
-
-      {phase === 'lobby' && (
-        <div className="space-y-5">
+            {phase === 'lobby' && (
+        <div className="space-y-4">
           <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
-            <div className="flex items-center gap-2 text-emerald-400">
-              <Swords className="w-5 h-5" />
-              <h1 className="text-lg font-extrabold text-white">5-Player Evening Study Battle</h1>
+            <div className="flex items-center gap-2 text-teal-400">
+              <Trophy className="w-5 h-5" />
+              <h1 className="text-lg font-extrabold text-white">5-Player Evening Study Group</h1>
             </div>
             <p className="text-xs text-slate-400">
-              Gather 5 classmates, shuffle 50 multi-year GCE questions, and battle turn-by-turn for the Champion Cup.
+              Gather 5 classmates, shuffle 50 multi-year GCE questions, and revise turn-by-turn for the Champion Cup.
             </p>
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">Your Battle Nickname</label>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">1. Enter Your Name / Nickname</label>
               <input
                 type="text"
                 maxLength={20}
@@ -593,176 +561,204 @@ export default function GroupBattlePage() {
             </div>
           </div>
 
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
-            <h2 className="text-sm font-extrabold text-white">Join a Friend&apos;s Room</h2>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="GCE-482"
-                value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                className="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold uppercase text-white focus:outline-none"
-              />
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => handleJoinRoom(joinCodeInput)}
-                className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
-              >
-                Join Room
-              </button>
-            </div>
-
-            {openRooms.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
-                  Open Study Rooms ({openRooms.length})
-                </div>
-                {openRooms.map((r) => (
-                  <div
-                    key={r.room_code}
-                    className="flex items-center justify-between gap-2 rounded-xl bg-slate-950 border border-slate-800 p-3"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-white">{r.subject_title}</div>
-                      <div className="text-[11px] text-slate-400">
-                        Host: {r.host_name} • {r.years_label} • {r.player_count}/5 players • {r.duration_minutes}m
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => handleJoinRoom(r.room_code)}
-                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
-                    >
-                      Join
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-                          <form onSubmit={handleCreateRoom} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
-            <h2 className="text-sm font-extrabold text-white">Host a New 5-Player Battle</h2>
-
-            <select
-              value={selectedLevel}
-              onChange={(e) => {
-                setSelectedLevel(e.target.value);
-                setSelectedDept('');
-                setSelectedSubject('');
-                setSelectedPaperIds([]);
-              }}
-              className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+          <div className="grid grid-cols-2 rounded-xl bg-slate-900 p-1 border border-slate-800">
+            <button
+              type="button"
+              onClick={() => { setLobbyTab('host'); setError(null); }}
+              className={`py-2.5 text-xs font-extrabold rounded-lg transition ${
+                lobbyTab === 'host' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
             >
-              <option value="">1. Select Level (O-Level / Intermediate / A-Level)</option>
-              {levels.map((l) => (
-                <option key={l.id} value={l.id}>{l.education_type} — {l.name}</option>
-              ))}
-            </select>
+              🏠 Host Study Group
+            </button>
+            <button
+              type="button"
+              onClick={() => { setLobbyTab('join'); setError(null); }}
+              className={`py-2.5 text-xs font-extrabold rounded-lg transition ${
+                lobbyTab === 'join' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              🔑 Join Friend&apos;s Room
+            </button>
+          </div>
 
-            {selectedLevel && (
+          {lobbyTab === 'host' ? (
+            <form onSubmit={handleCreateRoom} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3.5">
+              <h2 className="text-sm font-extrabold text-white">Pick Subject &amp; Years to Host</h2>
+
               <select
-                value={selectedDept}
+                value={selectedEdu}
                 onChange={(e) => {
-                  setSelectedDept(e.target.value);
-                  setSelectedSubject('');
-                  setSelectedPaperIds([]);
+                  setSelectedEdu(e.target.value);
+                  setSelectedLevel(''); setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
                 }}
                 className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
               >
-                <option value="">2. Select Department</option>
-                {filteredDepts.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
+                <option value="">🎓 Select Education Type</option>
+                {eduTypes.map((ed) => <option key={ed.id} value={ed.id}>{ed.name}</option>)}
               </select>
-            )}
 
-            {selectedDept && (
-              <select
-                value={selectedSubject}
-                onChange={(e) => {
-                  setSelectedSubject(e.target.value);
-                  setSelectedPaperIds([]);
-                }}
-                className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-              >
-                <option value="">3. Select Subject</option>
-                {filteredSubjects.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
-                ))}
-              </select>
-            )}
-                          {selectedSubject && (
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-slate-300">
-                  4. Tick Years to Mix &amp; Shuffle (Up to 50 Questions)
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {subjectPapers.map((p) => {
-                    const checked = selectedPaperIds.includes(p.id);
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() =>
-                          setSelectedPaperIds((prev) =>
-                            checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]
-                          )
-                        }
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                          checked
-                            ? 'bg-emerald-600 border-emerald-400 text-white'
-                            : 'bg-slate-800 border-slate-700 text-slate-300'
-                        }`}
-                      >
-                        {checked ? '✓ ' : ''}{p.year}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Match Timer</label>
+              {selectedEdu && (
                 <select
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-xs text-white"
+                  value={selectedLevel}
+                  onChange={(e) => {
+                    setSelectedLevel(e.target.value);
+                    setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
+                  }}
+                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
                 >
-                  <option value={10}>10 Minutes</option>
-                  <option value={15}>15 Minutes</option>
-                  <option value={20}>20 Minutes</option>
+                  <option value="">📊 Select Level</option>
+                  {filteredLevels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </select>
+              )}
+
+              {selectedLevel && (
+                <select
+                  value={selectedDept}
+                  onChange={(e) => {
+                    setSelectedDept(e.target.value);
+                    setSelectedSubject(''); setSelectedPaperIds([]);
+                  }}
+                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                >
+                  <option value="">🏛️ Select Department</option>
+                  {filteredDepts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              )}
+
+              {selectedDept && (
+                <select
+                  value={selectedSubject}
+                  onChange={(e) => { setSelectedSubject(e.target.value); setSelectedPaperIds([]); }}
+                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                >
+                  <option value="">📚 Select Subject</option>
+                  {filteredSubjects.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
+                </select>
+              )}
+                            {selectedSubject && (
+                <div className="space-y-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
+                  <div className="text-xs font-bold text-teal-300">
+                    📅 Tap Years to Mix &amp; Shuffle (Up to 50 Questions):
+                  </div>
+                  {subjectPapers.length === 0 ? (
+                    <div className="text-xs text-slate-400">No Paper 1 exams uploaded for this subject yet.</div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {subjectPapers.map((p) => {
+                        const checked = selectedPaperIds.includes(p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedPaperIds((prev) =>
+                                checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                              )
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                              checked
+                                ? 'bg-teal-600 border-teal-400 text-white'
+                                : 'bg-slate-800 border-slate-700 text-slate-300'
+                            }`}
+                          >
+                            {checked ? '✓ ' : ''}{p.year}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Match Timer</label>
+                  <select
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                  >
+                    <option value={10}>10 Minutes</option>
+                    <option value={15}>15 Minutes</option>
+                    <option value={20}>20 Minutes</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Room Visibility</label>
+                  <select
+                    value={isPublicRoom ? 'open' : 'private'}
+                    onChange={(e) => setIsPublicRoom(e.target.value === 'open')}
+                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                  >
+                    <option value="open">🌐 Open (Anyone Can Join)</option>
+                    <option value="private">🔒 Private (Code Only)</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Room Visibility</label>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-50"
+              >
+                {loading ? 'Creating Room...' : 'Create 5-Player Room & Get Code'}
+              </button>
+            </form>
+          ) : (
+            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+              <h2 className="text-sm font-extrabold text-white">Enter Friend&apos;s Room Code</h2>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="GCE-482"
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  className="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold uppercase text-white focus:outline-none"
+                />
                 <button
                   type="button"
-                  onClick={() => setIsPublicRoom((v) => !v)}
-                  className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-xs font-bold text-white"
+                  disabled={loading}
+                  onClick={() => handleJoinRoom(joinCodeInput)}
+                  className="rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
                 >
-                  {isPublicRoom ? <><Globe className="w-3.5 h-3.5 text-emerald-400" /> Open Room</> : <><Lock className="w-3.5 h-3.5 text-amber-400" /> Private Code</>}
+                  Join Room
                 </button>
               </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold text-sm text-white disabled:opacity-50"
-            >
-              {loading ? 'Shuffling Questions...' : 'Create 5-Player Room'}
-            </button>
-          </form>
+              {openRooms.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-800">
+                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                    Open Study Rooms ({openRooms.length})
+                  </div>
+                  {openRooms.map((r) => (
+                    <div key={r.room_code} className="flex items-center justify-between gap-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
+                      <div>
+                        <div className="text-xs font-bold text-white">{r.subject_title}</div>
+                        <div className="text-[11px] text-slate-400">
+                          Host: {r.host_name} • {r.years_label} • {r.player_count}/5 players • {r.duration_minutes}m
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => handleJoinRoom(r.room_code)}
+                        className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white"
+                      >
+                        Join
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
-                      {phase === 'waiting' && (
+                            {phase === 'waiting' && (
         <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-5">
           <div className="text-center space-y-1">
-            <div className="text-xs uppercase tracking-wider text-emerald-400 font-bold">Room Code</div>
+            <div className="text-xs uppercase tracking-wider text-teal-400 font-bold">Share This Room Code</div>
             <div className="text-3xl font-black tracking-widest text-white">{roomCode}</div>
             <div className="text-xs text-slate-400">{subjectTitle} • {yearsLabel} • {durationMinutes} mins</div>
           </div>
@@ -777,7 +773,7 @@ export default function GroupBattlePage() {
 
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-              <span className="flex items-center gap-1"><Users className="w-4 h-4 text-emerald-400" /> Players Joined</span>
+              <span className="flex items-center gap-1"><Users className="w-4 h-4 text-teal-400" /> Players Joined</span>
               <span>{players.length} / 5 Required</span>
             </div>
             {[0, 1, 2, 3, 4].map((slot) => {
@@ -786,11 +782,11 @@ export default function GroupBattlePage() {
                 <div
                   key={slot}
                   className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 border text-xs font-bold ${
-                    p ? 'bg-slate-800 border-emerald-500/40 text-white' : 'bg-slate-950 border-slate-800 text-slate-500'
+                    p ? 'bg-slate-800 border-teal-500/40 text-white' : 'bg-slate-950 border-slate-800 text-slate-500'
                   }`}
                 >
                   <span>{p ? `${slot + 1}. ${p.name}` : `${slot + 1}. Waiting for student...`}</span>
-                  {p && <span className="text-emerald-400">Ready</span>}
+                  {p && <span className="text-teal-400">Ready</span>}
                 </div>
               );
             })}
@@ -801,10 +797,10 @@ export default function GroupBattlePage() {
               type="button"
               disabled={players.length !== 5 || loading}
               onClick={handleStartBattle}
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold text-sm text-white disabled:opacity-40"
+              className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-40"
             >
               {players.length === 5
-                ? `🔥 Start ${deck.length}-Question Battle!`
+                ? `🔥 Start ${deck.length}-Question Study Group!`
                 : `Waiting for ${5 - players.length} more player(s)...`}
             </button>
           ) : (
@@ -814,7 +810,8 @@ export default function GroupBattlePage() {
           )}
         </div>
       )}
-            {phase === 'playing' && currentQuestion && (
+
+      {phase === 'playing' && currentQuestion && (
         <div className="space-y-4">
           <div className="flex items-center justify-between rounded-2xl bg-slate-900 border border-slate-800 p-3">
             <div className="flex items-center gap-3 text-xs font-extrabold">
@@ -838,18 +835,10 @@ export default function GroupBattlePage() {
                 Surrender and leave the Evening Study Hall? You cannot rejoin this match.
               </div>
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleSurrender}
-                  className="flex-1 py-2 rounded-xl bg-red-600 text-xs font-extrabold text-white"
-                >
+                <button type="button" onClick={handleSurrender} className="flex-1 py-2 rounded-xl bg-red-600 text-xs font-extrabold text-white">
                   Yes, Surrender
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSurrenderConfirm(false)}
-                  className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold text-white"
-                >
+                <button type="button" onClick={() => setShowSurrenderConfirm(false)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold text-white">
                   Stay in Hall
                 </button>
               </div>
@@ -861,39 +850,24 @@ export default function GroupBattlePage() {
               <div
                 key={p.id}
                 className={`shrink-0 rounded-xl px-3 py-2 border text-xs ${
-                  p.id === activePlayer?.id
-                    ? 'bg-emerald-950/80 border-emerald-400 text-white'
-                    : 'bg-slate-900 border-slate-800 text-slate-300'
+                  p.id === activePlayer?.id ? 'bg-teal-950/80 border-teal-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'
                 }`}
               >
-                <div className="font-extrabold">
-                  #{idx + 1} {p.name} {p.surrendered ? '🏳️' : ''}
-                </div>
-                <div className="text-emerald-400 font-bold">{p.score} pts</div>
+                <div className="font-extrabold">#{idx + 1} {p.name} {p.surrendered ? '🏳️' : ''}</div>
+                <div className="text-teal-400 font-bold">{p.score} pts</div>
               </div>
             ))}
           </div>
-                    <div
-            className={`rounded-2xl p-4 border space-y-4 ${
-              isMyTurn
-                ? 'bg-slate-900 border-emerald-500 shadow-lg shadow-emerald-950/50'
-                : 'bg-slate-900 border-slate-800'
-            }`}
-          >
+
+          <div className={`rounded-2xl p-4 border space-y-4 ${isMyTurn ? 'bg-slate-900 border-teal-500 shadow-lg shadow-teal-950/50' : 'bg-slate-900 border-slate-800'}`}>
             <div className="flex items-center justify-between">
-              <span
-                className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${
-                  isMyTurn ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-amber-300'
-                }`}
-              >
+              <span className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${isMyTurn ? 'bg-teal-600 text-white' : 'bg-slate-800 text-amber-300'}`}>
                 {isMyTurn ? '🔥 YOUR TURN!' : `⏳ ${activePlayer?.name}'s Turn`}
               </span>
               <span className="text-xs font-extrabold text-slate-300">{turnSecondsLeft}s</span>
             </div>
 
-            <p className="text-sm font-semibold leading-relaxed text-white">
-              {currentQuestion.question_text}
-            </p>
+            <p className="text-sm font-semibold leading-relaxed text-white">{currentQuestion.question_text}</p>
 
             <div className="space-y-2">
               {(['A', 'B', 'C', 'D'] as const).map((letter) => {
@@ -907,11 +881,11 @@ export default function GroupBattlePage() {
                     onClick={() => submitAnswer(letter)}
                     className={`w-full text-left rounded-xl p-3 border text-xs font-medium transition ${
                       isMyTurn
-                        ? 'bg-slate-800 hover:bg-emerald-900/50 border-slate-700 hover:border-emerald-400 text-white'
+                        ? 'bg-slate-800 hover:bg-teal-900/50 border-slate-700 hover:border-teal-400 text-white'
                         : 'bg-slate-950 border-slate-800 text-slate-400 opacity-75'
                     }`}
                   >
-                    <span className="font-extrabold text-emerald-400 mr-2">{letter}.</span>
+                    <span className="font-extrabold text-teal-400 mr-2">{letter}.</span>
                     {text}
                   </button>
                 );
@@ -919,13 +893,7 @@ export default function GroupBattlePage() {
             </div>
 
             {feedback && (
-              <div
-                className={`rounded-xl p-3 border text-xs space-y-1 ${
-                  feedback.isCorrect
-                    ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200'
-                    : 'bg-red-950/80 border-red-500 text-red-200'
-                }`}
-              >
+              <div className={`rounded-xl p-3 border text-xs space-y-1 ${feedback.isCorrect ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200' : 'bg-red-950/80 border-red-500 text-red-200'}`}>
                 <div className="flex items-center gap-1.5 font-extrabold">
                   {feedback.isCorrect ? (
                     <><CheckCircle2 className="w-4 h-4 text-emerald-400" /> {feedback.playerName} got +10 pts!</>
@@ -944,7 +912,7 @@ export default function GroupBattlePage() {
         <div className="rounded-2xl bg-slate-900 border border-amber-500/40 p-5 space-y-5">
           <div className="text-center space-y-1">
             <Sparkles className="w-7 h-7 text-amber-400 mx-auto" />
-            <h2 className="text-xl font-black text-white">Study Battle Finished!</h2>
+            <h2 className="text-xl font-black text-white">Study Group Finished!</h2>
             <p className="text-xs text-slate-400">{subjectTitle} • Room closes in 3 mins</p>
           </div>
 
@@ -953,9 +921,7 @@ export default function GroupBattlePage() {
               <div
                 key={p.id}
                 className={`flex items-center justify-between rounded-xl px-4 py-3 border ${
-                  idx === 0
-                    ? 'bg-amber-950/40 border-amber-400 text-white'
-                    : 'bg-slate-950 border-slate-800 text-slate-300'
+                  idx === 0 ? 'bg-amber-950/40 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'
                 }`}
               >
                 <div className="flex items-center gap-2 font-extrabold text-sm">
@@ -968,7 +934,7 @@ export default function GroupBattlePage() {
                   )}
                   {p.surrendered && <span className="text-[10px] text-red-400">(Surrendered)</span>}
                 </div>
-                <span className="font-black text-emerald-400 text-sm">{p.score} pts</span>
+                <span className="font-black text-teal-400 text-sm">{p.score} pts</span>
               </div>
             ))}
           </div>
@@ -984,5 +950,4 @@ export default function GroupBattlePage() {
       )}
     </main>
   );
-                      }
-            
+                }
