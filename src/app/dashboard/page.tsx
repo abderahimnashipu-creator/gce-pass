@@ -11,7 +11,7 @@ import PaperSelector from '@/components/PaperSelector';
 import Paper1Simulator, { QuestionItem } from '@/components/Paper1Simulator';
 import StructuredPaperViewer from '@/components/StructuredPaperViewer';
 import InstallAppButton from '@/components/InstallAppButton';
-import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar } from 'lucide-react';
+import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar, Swords } from 'lucide-react';
 
 export default function StudentDashboard() {
   const router = useRouter();
@@ -40,8 +40,7 @@ export default function StudentDashboard() {
     }
     window.location.href = 'whatsapp://send?text=' + encodeURIComponent(text);
   }
-
-  useEffect(() => {
+    useEffect(() => {
     setMistakeCount(getMistakes().length);
     const raw = localStorage.getItem('gce_user');
     if (!raw) { router.replace('/'); return; }
@@ -62,7 +61,8 @@ export default function StudentDashboard() {
         }
       });
   }, [router]);
-    async function handleSelectPaper(paperMeta: any) {
+
+  async function handleSelectPaper(paperMeta: any) {
     if (!user) return;
     if (user.role !== 'admin' && !isSubscriptionActive(user.subscription_expires_at)) {
       setExpired(true);
@@ -99,9 +99,8 @@ export default function StudentDashboard() {
     } finally {
       setLoading(false);
     }
-  }
-
-  if (!user) return null;
+          }
+        if (!user) return null;
 
   return (
     <AntiPiracyWrapper phoneNumber={user.phone_number}>
@@ -122,11 +121,14 @@ export default function StudentDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-                  {user.role === 'admin' && (
+            {user.role === 'admin' && (
               <button onClick={() => router.push('/admin/upload')} className="flex items-center gap-1 rounded-xl bg-green-600 px-3 py-1.5 text-xs font-bold text-white">
                 <Upload className="w-3.5 h-3.5" /> Admin Upload
               </button>
             )}
+            <button onClick={() => router.push('/group-battle')} className="flex items-center gap-1 rounded-xl bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-bold text-white">
+              <Swords className="w-3.5 h-3.5" /> Study Battle
+            </button>
             <button onClick={() => router.push('/teacher')} className="flex items-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-bold text-white">
               <Users className="w-3.5 h-3.5" /> Class Portal
             </button>
