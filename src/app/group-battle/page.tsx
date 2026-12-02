@@ -1,0 +1,988 @@
+'use client';
+
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { supabase } from '@/lib/supabase';
+import { isSubscriptionActive } from '@/lib/offlineCache';
+import {
+  Swords,
+  ArrowLeft,
+  Users,
+  Trophy,
+  Flag,
+  Clock,
+  Share2,
+  CheckCircle2,
+  XCircle,
+  Sparkles,
+  Lock,
+  Globe,
+} from 'lucide-react';
+
+interface Player {
+  id: string;
+  name: string;
+  score: number;
+  surrendered?: boolean;
+  joinedAt: number;
+}
+
+interface TurnFeedback {
+  playerName: string;
+  selectedOption: string;
+  correctOption: string;
+  isCorrect: boolean;
+  explanation: string;
+}
+
+function saveMissedQuestionToBank(q: any, subjectTitle: string, chosen: string) {
+  try {
+    const key = 'gce_pass_mistake_bank_v1';
+    const raw = localStorage.getItem(key);
+    const list = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(list) && !list.some((item: any) => item.id === q.id)) {
+      list.unshift({
+        id: q.id,
+        subject: subjectTitle,
+        year: q.year || 'Mixed',
+        question_number: q.question_number,
+        question_text: q.question_text,
+        option_a: q.option_a,
+        option_b: q.option_b,
+        option_c: q.option_c,
+        option_d: q.option_d,
+        static_correct_answer: q.static_correct_answer,
+        static_explanation: q.static_explanation,
+        user_answer: chosen,
+        saved_at: new Date().toISOString(),
+      });
+      localStorage.setItem(key, JSON.stringify(list.slice(0, 200)));
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+export default function GroupBattlePage() {
+  const router = useRouter();
+  const [user, setUser] = useState<any>(null);
+  const [playerName, setPlayerName] = useState('');
+  const [phase, setPhase] = useState<'lobby' | 'waiting' | 'playing' | 'finished'>('lobby');
+
+  const [levels, setLevels] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<any[]>([]);
+  const [subjects, setSubjects] = useState<any[]>([]);
+  const [papers, setPapers] = useState<any[]>([]);
+  const [openRooms, setOpenRooms] = useState<any[]>([]);
+  const [activeRoomCount, setActiveRoomCount] = useState(0);
+  const [selectedLevel, setSelectedLevel] = useState('');
+  const [selectedDept, setSelectedDept] = useState('');
+  const [selectedSubject, setSelectedSubject] = useState('');
+  const [selectedPaperIds, setSelectedPaperIds] = useState<string[]>([]);
+  const [durationMinutes, setDurationMinutes] = useState<number>(15);
+  const [isPublicRoom, setIsPublicRoom] = useState(true);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [roomCode, setRoomCode] = useState('');
+  const [isHost, setIsHost] = useState(false);
+  const [subjectTitle, setSubjectTitle] = useState('');
+  const [yearsLabel, setYearsLabel] = useState('');
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [deck, setDeck] = useState<any[]>([]);
+  const [qIndex, setQIndex] = useState(0);
+  const [turnIndex, setTurnIndex] = useState(0);
+  const [matchSecondsLeft, setMatchSecondsLeft] = useState(900);
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState(30);
+  const [feedback, setFeedback] = useState<TurnFeedback | null>(null);
+  const [showSurrenderConfirm, setShowSurrenderConfirm] = useState(false);
+
+  const channelRef = useRef<any>(null);
+  const stateRef = useRef({
+    players: [] as Player[],
+    deck: [] as any[],
+    qIndex: 0,
+    turnIndex: 0,
+    isHost: false,
+    roomCode: '',
+    phase: 'lobby' as 'lobby' | 'waiting' | 'playing' | 'finished',
+    subjectTitle: '',
+    userId: '',
+  });
+      useEffect(() => {
+    stateRef.current = {
+      players,
+      deck,
+      qIndex,
+      turnIndex,
+      isHost,
+      roomCode,
+      phase,
+      subjectTitle,
+      userId: user?.id || '',
+    };
+  }, [players, deck, qIndex, turnIndex, isHost, roomCode, phase, subjectTitle, user]);
+
+  const fetchLobbyData = useCallback(async (userId: string) => {
+    try {
+      const res = await fetch('/api/group-battle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'lobby_data', user_id: userId }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLevels(data.levels || []);
+        setDepartments(data.departments || []);
+        setSubjects(data.subjects || []);
+        setPapers(data.papers || []);
+        setOpenRooms(data.openRooms || []);
+        setActiveRoomCount(data.activeRoomCount || 0);
+      }
+    } catch {
+      // Ignore network hiccup
+    }
+  }, []);
+
+  useEffect(() => {
+    const raw = localStorage.getItem('gce_user');
+    if (!raw) {
+      router.replace('/');
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    if (parsed.role !== 'admin' && !isSubscriptionActive(parsed.subscription_expires_at)) {
+      router.replace('/dashboard');
+      return;
+    }
+    setUser(parsed);
+    const savedNick = localStorage.getItem('gce_battle_nickname');
+    if (savedNick) setPlayerName(savedNick);
+    fetchLobbyData(parsed.id);
+  }, [router, fetchLobbyData]);
+
+  useEffect(() => {
+    return () => {
+      if (channelRef.current) {
+        supabase.removeChannel(channelRef.current);
+      }
+    };
+  }, []);
+      const endBattle = useCallback(async (finalPlayers: Player[]) => {
+    if (stateRef.current.phase === 'finished') return;
+    setPlayers(finalPlayers);
+    setPhase('finished');
+    setShowSurrenderConfirm(false);
+    if (stateRef.current.isHost && stateRef.current.roomCode && stateRef.current.userId) {
+      await fetch('/api/group-battle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'finish',
+          user_id: stateRef.current.userId,
+          room_code: stateRef.current.roomCode,
+        }),
+      }).catch(() => {});
+    }
+  }, []);
+
+  function getNextActiveTurn(currentIdx: number, list: Player[]): number {
+    if (list.length === 0) return 0;
+    for (let step = 1; step <= list.length; step++) {
+      const candidate = (currentIdx + step) % list.length;
+      if (!list[candidate].surrendered) return candidate;
+    }
+    return currentIdx;
+  }
+
+  function connectToRoomChannel(
+    code: string,
+    myId: string,
+    myName: string,
+    hostFlag: boolean,
+    initialDeck: any[],
+    durationMins: number,
+    subj: string,
+    yrs: string
+  ) {
+    if (channelRef.current) {
+      supabase.removeChannel(channelRef.current);
+    }
+
+    const ch = supabase.channel(`gce-battle-${code}`, {
+      config: { presence: { key: myId }, broadcast: { self: true } },
+    });
+
+    ch.on('presence', { event: 'sync' }, () => {
+      if (stateRef.current.phase !== 'waiting') return;
+      const presenceState = ch.presenceState();
+      const joined: Player[] = [];
+      Object.values(presenceState).forEach((entries: any) => {
+        if (Array.isArray(entries) && entries[0]) {
+          joined.push({
+            id: entries[0].id,
+            name: entries[0].name,
+            score: 0,
+            joinedAt: entries[0].joinedAt || Date.now(),
+          });
+        }
+      });
+      joined.sort((a, b) => a.joinedAt - b.joinedAt);
+      const capped = joined.slice(0, 5);
+      setPlayers(capped);
+
+      if (hostFlag && stateRef.current.userId) {
+        fetch('/api/group-battle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'sync_count',
+            user_id: stateRef.current.userId,
+            room_code: code,
+            player_count: capped.length,
+          }),
+        }).catch(() => {});
+      }
+    });
+        ch.on('broadcast', { event: 'game_start' }, ({ payload }) => {
+      setDeck(payload.deck);
+      setPlayers(payload.players);
+      setSubjectTitle(payload.subjectTitle);
+      setYearsLabel(payload.yearsLabel);
+      setMatchSecondsLeft(payload.durationMinutes * 60);
+      setTurnSecondsLeft(30);
+      setQIndex(0);
+      setTurnIndex(0);
+      setFeedback(null);
+      setPhase('playing');
+    });
+
+    ch.on('broadcast', { event: 'turn_result' }, ({ payload }) => {
+      setPlayers(payload.players);
+      setFeedback(payload.feedback);
+      setTimeout(() => {
+        setFeedback(null);
+        if (payload.finished) {
+          endBattle(payload.players);
+        } else {
+          setQIndex(payload.nextQIndex);
+          setTurnIndex(payload.nextTurnIndex);
+          setTurnSecondsLeft(30);
+        }
+      }, 2400);
+    });
+
+    ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
+      setPlayers(payload.players);
+      const activeLeft = payload.players.filter((p: Player) => !p.surrendered);
+      if (activeLeft.length <= 1) {
+        endBattle(payload.players);
+      } else if (payload.wasActiveTurn) {
+        setTurnIndex(payload.nextTurnIndex);
+        setTurnSecondsLeft(30);
+      }
+    });
+
+    ch.subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        await ch.track({ id: myId, name: myName, joinedAt: Date.now() });
+      }
+    });
+
+    channelRef.current = ch;
+    setRoomCode(code);
+    setIsHost(hostFlag);
+    setSubjectTitle(subj);
+    setYearsLabel(yrs);
+    if (initialDeck.length > 0) setDeck(initialDeck);
+    setMatchSecondsLeft(durationMins * 60);
+    setPhase('waiting');
+                       }
+    async function handleCreateRoom(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user) return;
+    const cleanName = playerName.trim();
+    if (cleanName.length < 2) {
+      setError('Enter your name or nickname (at least 2 letters).');
+      return;
+    }
+    if (!selectedSubject || selectedPaperIds.length === 0) {
+      setError('Select a subject and tick at least 1 year.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    localStorage.setItem('gce_battle_nickname', cleanName);
+
+    const subjObj = subjects.find((s) => s.id === selectedSubject);
+    const chosenPapers = papers.filter((p) => selectedPaperIds.includes(p.id));
+    const yrsText = chosenPapers
+      .map((p) => p.year)
+      .sort((a: number, b: number) => a - b)
+      .join(', ');
+    const title = subjObj ? `${subjObj.name} (${subjObj.code})` : 'GCE Subject';
+
+    try {
+      const res = await fetch('/api/group-battle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create',
+          user_id: user.id,
+          host_name: cleanName,
+          subject_title: title,
+          years_label: yrsText,
+          paper_ids: selectedPaperIds,
+          duration_minutes: durationMinutes,
+          is_public: isPublicRoom,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Could not create battle room.');
+      } else {
+        connectToRoomChannel(
+          data.room_code,
+          user.id,
+          cleanName,
+          true,
+          data.questions,
+          data.duration_minutes,
+          title,
+          yrsText
+        );
+      }
+    } catch {
+      setError('Network error. Check your connection.');
+    } finally {
+      setLoading(false);
+    }
+    }
+    async function handleJoinRoom(codeToJoin: string) {
+    if (!user) return;
+    const cleanName = playerName.trim();
+    const cleanCode = codeToJoin.trim().toUpperCase();
+    if (cleanName.length < 2) {
+      setError('Enter your name or nickname at the top first!');
+      return;
+    }
+    if (!cleanCode) {
+      setError('Enter a Room Code (e.g. GCE-482).');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    localStorage.setItem('gce_battle_nickname', cleanName);
+
+    try {
+      const res = await fetch('/api/group-battle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'check_room',
+          user_id: user.id,
+          room_code: cleanCode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Unable to join room.');
+      } else {
+        connectToRoomChannel(
+          data.room.room_code,
+          user.id,
+          cleanName,
+          false,
+          [],
+          data.room.duration_minutes,
+          data.room.subject_title,
+          data.room.years_label
+        );
+      }
+    } catch {
+      setError('Network error. Check your connection.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleStartBattle() {
+    if (!isHost || players.length !== 5 || !channelRef.current || !user) return;
+    setLoading(true);
+    await fetch('/api/group-battle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'start',
+        user_id: user.id,
+        room_code: roomCode,
+        duration_minutes: durationMinutes,
+      }),
+    }).catch(() => {});
+
+    await channelRef.current.send({
+      type: 'broadcast',
+      event: 'game_start',
+      payload: {
+        deck,
+        players: players.map((p) => ({ ...p, score: 0, surrendered: false })),
+        subjectTitle,
+        yearsLabel,
+        durationMinutes,
+      },
+    });
+    setLoading(false);
+    }
+    const submitAnswer = useCallback(async (chosenOption: string) => {
+    const s = stateRef.current;
+    if (s.phase !== 'playing' || !channelRef.current) return;
+    const activePlayer = s.players[s.turnIndex];
+    const currentQ = s.deck[s.qIndex];
+    if (!activePlayer || !currentQ) return;
+
+    const correctOpt = String(currentQ.static_correct_answer || '').trim().toUpperCase();
+    const isCorrect = chosenOption === correctOpt;
+
+    if (!isCorrect && activePlayer.id === s.userId && chosenOption !== 'TIMEOUT') {
+      saveMissedQuestionToBank(currentQ, s.subjectTitle, chosenOption);
+    }
+
+    const updatedPlayers = s.players.map((p, idx) =>
+      idx === s.turnIndex ? { ...p, score: p.score + (isCorrect ? 10 : 0) } : p
+    );
+
+    const nextQIndex = s.qIndex + 1;
+    const finished = nextQIndex >= s.deck.length;
+    const nextTurnIndex = getNextActiveTurn(s.turnIndex, updatedPlayers);
+
+    await channelRef.current.send({
+      type: 'broadcast',
+      event: 'turn_result',
+      payload: {
+        players: updatedPlayers,
+        nextQIndex,
+        nextTurnIndex,
+        finished,
+        feedback: {
+          playerName: activePlayer.name,
+          selectedOption: chosenOption === 'TIMEOUT' ? 'Time Up' : chosenOption,
+          correctOption: correctOpt,
+          isCorrect,
+          explanation: currentQ.static_explanation || '',
+        },
+      },
+    });
+  }, []);
+
+  async function handleSurrender() {
+    if (!channelRef.current || !user) return;
+    const wasActive = players[turnIndex]?.id === user.id;
+    const updated = players.map((p) =>
+      p.id === user.id ? { ...p, surrendered: true } : p
+    );
+    const nextTurn = getNextActiveTurn(turnIndex, updated);
+    await channelRef.current.send({
+      type: 'broadcast',
+      event: 'player_surrender',
+      payload: {
+        players: updated,
+        wasActiveTurn: wasActive,
+        nextTurnIndex: nextTurn,
+      },
+    });
+    if (channelRef.current) supabase.removeChannel(channelRef.current);
+    router.push('/dashboard');
+  }
+
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    const timer = setInterval(() => {
+      setMatchSecondsLeft((prev) => {
+        if (prev <= 1) {
+          endBattle(stateRef.current.players);
+          return 0;
+        }
+        return prev - 1;
+      });
+      setTurnSecondsLeft((prev) => {
+        if (feedback) return prev;
+        if (prev <= 1) {
+          const activeP = stateRef.current.players[stateRef.current.turnIndex];
+          if (activeP && activeP.id === stateRef.current.userId) {
+            submitAnswer('TIMEOUT');
+          }
+          return 30;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [phase, feedback, endBattle, submitAnswer]);
+    function shareWhatsAppInvite() {
+    const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    const msg = `⚔️ Join my GCE Study Battle on GCE Pass Cameroon!\n\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👥 Need 5 players (${players.length}/5 joined)\n\nOpen Study Battle here:\n${siteUrl}/group-battle`;
+    window.location.href = 'whatsapp://send?text=' + encodeURIComponent(msg);
+  }
+
+  function shareWhatsAppPodium(sorted: Player[]) {
+    const winner = sorted[0];
+    const lines = sorted
+      .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}: ${p.score} pts${p.surrendered ? ' (Surrendered)' : ''}`)
+      .join('\n');
+    const msg = `🏆 GCE Study Battle Results — ${subjectTitle}!\n\nChampion: ${winner?.name} 👑\n\n${lines}\n\nRevise with friends on GCE Pass Cameroon!`;
+    window.location.href = 'whatsapp://send?text=' + encodeURIComponent(msg);
+  }
+
+  if (!user) return null;
+
+  const filteredDepts = departments.filter((d) => d.level_id === selectedLevel);
+  const filteredSubjects = subjects.filter((s) => s.department_id === selectedDept);
+  const subjectPapers = papers.filter((p) => p.subject_id === selectedSubject);
+  const sortedLeaderboard = [...players].sort((a, b) => b.score - a.score);
+  const activePlayer = players[turnIndex];
+  const isMyTurn = phase === 'playing' && activePlayer?.id === user.id && !feedback;
+  const currentQuestion = deck[qIndex];
+  const mins = String(Math.floor(matchSecondsLeft / 60)).padStart(2, '0');
+  const secs = String(matchSecondsLeft % 60).padStart(2, '0');
+
+  return (
+    <main className="min-h-screen bg-slate-950 text-white px-4 py-6 max-w-2xl mx-auto space-y-5">
+      {phase !== 'playing' && (
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => {
+              if (channelRef.current) supabase.removeChannel(channelRef.current);
+              router.push('/dashboard');
+            }}
+            className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl"
+          >
+            <ArrowLeft className="w-4 h-4" /> Dashboard
+          </button>
+          <span className="text-xs font-semibold text-emerald-400 bg-emerald-950/60 border border-emerald-700/40 px-3 py-1 rounded-full">
+            Live Rooms: {activeRoomCount}/100
+          </span>
+        </div>
+      )}
+
+      {error && (
+        <div className="text-xs text-red-300 bg-red-950/70 border border-red-800 p-3 rounded-xl">
+          {error}
+        </div>
+      )}
+
+      {phase === 'lobby' && (
+        <div className="space-y-5">
+          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+            <div className="flex items-center gap-2 text-emerald-400">
+              <Swords className="w-5 h-5" />
+              <h1 className="text-lg font-extrabold text-white">5-Player Evening Study Battle</h1>
+            </div>
+            <p className="text-xs text-slate-400">
+              Gather 5 classmates, shuffle 50 multi-year GCE questions, and battle turn-by-turn for the Champion Cup.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Your Battle Nickname</label>
+              <input
+                type="text"
+                maxLength={20}
+                placeholder="e.g. Junior, Clarisse, Boris..."
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+            <h2 className="text-sm font-extrabold text-white">Join a Friend&apos;s Room</h2>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                placeholder="GCE-482"
+                value={joinCodeInput}
+                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                className="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold uppercase text-white focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => handleJoinRoom(joinCodeInput)}
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
+              >
+                Join Room
+              </button>
+            </div>
+
+            {openRooms.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-slate-800">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                  Open Study Rooms ({openRooms.length})
+                </div>
+                {openRooms.map((r) => (
+                  <div
+                    key={r.room_code}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-slate-950 border border-slate-800 p-3"
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-white">{r.subject_title}</div>
+                      <div className="text-[11px] text-slate-400">
+                        Host: {r.host_name} • {r.years_label} • {r.player_count}/5 players • {r.duration_minutes}m
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleJoinRoom(r.room_code)}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      Join
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+                          <form onSubmit={handleCreateRoom} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+            <h2 className="text-sm font-extrabold text-white">Host a New 5-Player Battle</h2>
+
+            <select
+              value={selectedLevel}
+              onChange={(e) => {
+                setSelectedLevel(e.target.value);
+                setSelectedDept('');
+                setSelectedSubject('');
+                setSelectedPaperIds([]);
+              }}
+              className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+            >
+              <option value="">1. Select Level (O-Level / Intermediate / A-Level)</option>
+              {levels.map((l) => (
+                <option key={l.id} value={l.id}>{l.education_type} — {l.name}</option>
+              ))}
+            </select>
+
+            {selectedLevel && (
+              <select
+                value={selectedDept}
+                onChange={(e) => {
+                  setSelectedDept(e.target.value);
+                  setSelectedSubject('');
+                  setSelectedPaperIds([]);
+                }}
+                className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+              >
+                <option value="">2. Select Department</option>
+                {filteredDepts.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            )}
+
+            {selectedDept && (
+              <select
+                value={selectedSubject}
+                onChange={(e) => {
+                  setSelectedSubject(e.target.value);
+                  setSelectedPaperIds([]);
+                }}
+                className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+              >
+                <option value="">3. Select Subject</option>
+                {filteredSubjects.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
+                ))}
+              </select>
+            )}
+                          {selectedSubject && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-300">
+                  4. Tick Years to Mix &amp; Shuffle (Up to 50 Questions)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {subjectPapers.map((p) => {
+                    const checked = selectedPaperIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedPaperIds((prev) =>
+                            checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                          checked
+                            ? 'bg-emerald-600 border-emerald-400 text-white'
+                            : 'bg-slate-800 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        {checked ? '✓ ' : ''}{p.year}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Match Timer</label>
+                <select
+                  value={durationMinutes}
+                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-xs text-white"
+                >
+                  <option value={10}>10 Minutes</option>
+                  <option value={15}>15 Minutes</option>
+                  <option value={20}>20 Minutes</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Room Visibility</label>
+                <button
+                  type="button"
+                  onClick={() => setIsPublicRoom((v) => !v)}
+                  className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-xs font-bold text-white"
+                >
+                  {isPublicRoom ? <><Globe className="w-3.5 h-3.5 text-emerald-400" /> Open Room</> : <><Lock className="w-3.5 h-3.5 text-amber-400" /> Private Code</>}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold text-sm text-white disabled:opacity-50"
+            >
+              {loading ? 'Shuffling Questions...' : 'Create 5-Player Room'}
+            </button>
+          </form>
+        </div>
+      )}
+                      {phase === 'waiting' && (
+        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-5">
+          <div className="text-center space-y-1">
+            <div className="text-xs uppercase tracking-wider text-emerald-400 font-bold">Room Code</div>
+            <div className="text-3xl font-black tracking-widest text-white">{roomCode}</div>
+            <div className="text-xs text-slate-400">{subjectTitle} • {yearsLabel} • {durationMinutes} mins</div>
+          </div>
+
+          <button
+            type="button"
+            onClick={shareWhatsAppInvite}
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-green-600 hover:bg-green-500 text-xs font-extrabold text-white"
+          >
+            <Share2 className="w-4 h-4" /> Invite Friends on WhatsApp ({players.length}/5)
+          </button>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-300">
+              <span className="flex items-center gap-1"><Users className="w-4 h-4 text-emerald-400" /> Players Joined</span>
+              <span>{players.length} / 5 Required</span>
+            </div>
+            {[0, 1, 2, 3, 4].map((slot) => {
+              const p = players[slot];
+              return (
+                <div
+                  key={slot}
+                  className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 border text-xs font-bold ${
+                    p ? 'bg-slate-800 border-emerald-500/40 text-white' : 'bg-slate-950 border-slate-800 text-slate-500'
+                  }`}
+                >
+                  <span>{p ? `${slot + 1}. ${p.name}` : `${slot + 1}. Waiting for student...`}</span>
+                  {p && <span className="text-emerald-400">Ready</span>}
+                </div>
+              );
+            })}
+          </div>
+
+          {isHost ? (
+            <button
+              type="button"
+              disabled={players.length !== 5 || loading}
+              onClick={handleStartBattle}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-extrabold text-sm text-white disabled:opacity-40"
+            >
+              {players.length === 5
+                ? `🔥 Start ${deck.length}-Question Battle!`
+                : `Waiting for ${5 - players.length} more player(s)...`}
+            </button>
+          ) : (
+            <div className="text-center text-xs text-amber-300 bg-amber-950/40 border border-amber-700/40 p-3 rounded-xl">
+              Waiting for Host to start once 5/5 players join...
+            </div>
+          )}
+        </div>
+      )}
+            {phase === 'playing' && currentQuestion && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between rounded-2xl bg-slate-900 border border-slate-800 p-3">
+            <div className="flex items-center gap-3 text-xs font-extrabold">
+              <span className="flex items-center gap-1 text-amber-300">
+                <Clock className="w-4 h-4" /> {mins}:{secs}
+              </span>
+              <span className="text-slate-300">Q{qIndex + 1}/{deck.length}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSurrenderConfirm(true)}
+              className="flex items-center gap-1 rounded-xl bg-red-600/20 border border-red-500/50 px-3 py-1.5 text-xs font-extrabold text-red-300"
+            >
+              <Flag className="w-3.5 h-3.5" /> Surrender
+            </button>
+          </div>
+
+          {showSurrenderConfirm && (
+            <div className="rounded-2xl bg-red-950/90 border border-red-700 p-4 space-y-3">
+              <div className="text-xs font-bold text-white">
+                Surrender and leave the Evening Study Hall? You cannot rejoin this match.
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleSurrender}
+                  className="flex-1 py-2 rounded-xl bg-red-600 text-xs font-extrabold text-white"
+                >
+                  Yes, Surrender
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSurrenderConfirm(false)}
+                  className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold text-white"
+                >
+                  Stay in Hall
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {sortedLeaderboard.map((p, idx) => (
+              <div
+                key={p.id}
+                className={`shrink-0 rounded-xl px-3 py-2 border text-xs ${
+                  p.id === activePlayer?.id
+                    ? 'bg-emerald-950/80 border-emerald-400 text-white'
+                    : 'bg-slate-900 border-slate-800 text-slate-300'
+                }`}
+              >
+                <div className="font-extrabold">
+                  #{idx + 1} {p.name} {p.surrendered ? '🏳️' : ''}
+                </div>
+                <div className="text-emerald-400 font-bold">{p.score} pts</div>
+              </div>
+            ))}
+          </div>
+                    <div
+            className={`rounded-2xl p-4 border space-y-4 ${
+              isMyTurn
+                ? 'bg-slate-900 border-emerald-500 shadow-lg shadow-emerald-950/50'
+                : 'bg-slate-900 border-slate-800'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span
+                className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${
+                  isMyTurn ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-amber-300'
+                }`}
+              >
+                {isMyTurn ? '🔥 YOUR TURN!' : `⏳ ${activePlayer?.name}'s Turn`}
+              </span>
+              <span className="text-xs font-extrabold text-slate-300">{turnSecondsLeft}s</span>
+            </div>
+
+            <p className="text-sm font-semibold leading-relaxed text-white">
+              {currentQuestion.question_text}
+            </p>
+
+            <div className="space-y-2">
+              {(['A', 'B', 'C', 'D'] as const).map((letter) => {
+                const text = currentQuestion[`option_${letter.toLowerCase()}`];
+                if (!text) return null;
+                return (
+                  <button
+                    key={letter}
+                    type="button"
+                    disabled={!isMyTurn}
+                    onClick={() => submitAnswer(letter)}
+                    className={`w-full text-left rounded-xl p-3 border text-xs font-medium transition ${
+                      isMyTurn
+                        ? 'bg-slate-800 hover:bg-emerald-900/50 border-slate-700 hover:border-emerald-400 text-white'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 opacity-75'
+                    }`}
+                  >
+                    <span className="font-extrabold text-emerald-400 mr-2">{letter}.</span>
+                    {text}
+                  </button>
+                );
+              })}
+            </div>
+
+            {feedback && (
+              <div
+                className={`rounded-xl p-3 border text-xs space-y-1 ${
+                  feedback.isCorrect
+                    ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200'
+                    : 'bg-red-950/80 border-red-500 text-red-200'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-extrabold">
+                  {feedback.isCorrect ? (
+                    <><CheckCircle2 className="w-4 h-4 text-emerald-400" /> {feedback.playerName} got +10 pts!</>
+                  ) : (
+                    <><XCircle className="w-4 h-4 text-red-400" /> {feedback.playerName} chose {feedback.selectedOption} (Answer: {feedback.correctOption})</>
+                  )}
+                </div>
+                {feedback.explanation && <p className="text-slate-200">{feedback.explanation}</p>}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {phase === 'finished' && (
+        <div className="rounded-2xl bg-slate-900 border border-amber-500/40 p-5 space-y-5">
+          <div className="text-center space-y-1">
+            <Sparkles className="w-7 h-7 text-amber-400 mx-auto" />
+            <h2 className="text-xl font-black text-white">Study Battle Finished!</h2>
+            <p className="text-xs text-slate-400">{subjectTitle} • Room closes in 3 mins</p>
+          </div>
+
+          <div className="space-y-2.5">
+            {sortedLeaderboard.map((p, idx) => (
+              <div
+                key={p.id}
+                className={`flex items-center justify-between rounded-xl px-4 py-3 border ${
+                  idx === 0
+                    ? 'bg-amber-950/40 border-amber-400 text-white'
+                    : 'bg-slate-950 border-slate-800 text-slate-300'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-extrabold text-sm">
+                  <span>{idx === 0 ? '🏆' : `#${idx + 1}`}</span>
+                  <span>{p.name}</span>
+                  {idx === 0 && (
+                    <span className="inline-flex items-center gap-1 text-[10px] bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full font-black">
+                      <Trophy className="w-3 h-3" /> CHAMPION
+                    </span>
+                  )}
+                  {p.surrendered && <span className="text-[10px] text-red-400">(Surrendered)</span>}
+                </div>
+                <span className="font-black text-emerald-400 text-sm">{p.score} pts</span>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => shareWhatsAppPodium(sortedLeaderboard)}
+            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-green-600 hover:bg-green-500 text-xs font-extrabold text-white"
+          >
+            <Share2 className="w-4 h-4" /> Share 🏆 Podium on WhatsApp
+          </button>
+        </div>
+      )}
+    </main>
+  );
+                      }
+            
