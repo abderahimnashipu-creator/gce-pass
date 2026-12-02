@@ -255,7 +255,7 @@ export default function GroupBattlePage() {
           setTurnIndex(payload.nextTurnIndex);
           setTurnSecondsLeft(30);
         }
-      }, 2400);
+      }, 6000);
     });
 
     ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
@@ -871,20 +871,26 @@ export default function GroupBattlePage() {
               <p className="text-sm font-semibold leading-relaxed text-white">{currentQuestion.question_text}</p>
 
               <div className="space-y-2">
+                            <div className="space-y-2">
                 {(['A', 'B', 'C', 'D'] as const).map((letter) => {
                   const text = currentQuestion[`option_${letter.toLowerCase()}`];
                   if (!text) return null;
+                  const isCorrectOpt = feedback && letter === feedback.correctOption;
+                  const isWrongChosen = feedback && !feedback.isCorrect && letter === feedback.selectedOption;
+                  const btnStyle = isCorrectOpt
+                    ? 'bg-emerald-950/90 border-emerald-400 text-emerald-100'
+                    : isWrongChosen
+                    ? 'bg-red-950/90 border-red-400 text-red-100'
+                    : isMyTurn
+                    ? 'bg-slate-800 hover:bg-teal-900/50 border-slate-700 hover:border-teal-400 text-white'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 opacity-75';
                   return (
                     <button
                       key={letter}
                       type="button"
                       disabled={!isMyTurn}
                       onClick={() => submitAnswer(letter)}
-                      className={`w-full text-left rounded-xl p-3 border text-xs font-medium transition ${
-                        isMyTurn
-                          ? 'bg-slate-800 hover:bg-teal-900/50 border-slate-700 hover:border-teal-400 text-white'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 opacity-75'
-                      }`}
+                      className={`w-full text-left rounded-xl p-3 border text-xs font-medium transition ${btnStyle}`}
                     >
                       <span className="font-extrabold text-teal-400 mr-2">{letter}.</span>
                       {text}
@@ -892,6 +898,7 @@ export default function GroupBattlePage() {
                   );
                 })}
               </div>
+
 
               {feedback && (
                 <div className={`rounded-xl p-3 border text-xs space-y-1 ${feedback.isCorrect ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200' : 'bg-red-950/80 border-red-500 text-red-200'}`}>
