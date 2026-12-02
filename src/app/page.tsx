@@ -10,6 +10,15 @@ import {
 import { BookOpen, ShieldCheck, Smartphone, KeyRound } from 'lucide-react';
 import InstallAppButton from '@/components/InstallAppButton';
 
+const SAVED_CREDS_KEY = 'gce_saved_credentials';
+
+function normalizeCameroonDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('237') && digits.length >= 12) return digits.slice(3, 12);
+  if (digits.startsWith('0') && digits.length >= 10) return digits.slice(1, 10);
+  return digits.slice(0, 9);
+}
+
 export default function AuthLandingPage() {
   const router = useRouter();
   const [mode, setMode] = useState<'login' | 'register'>('register');
@@ -19,13 +28,45 @@ export default function AuthLandingPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem('gce_user');
-    if (saved) {
+    const savedUser = localStorage.getItem('gce_user');
+    if (savedUser) {
       router.replace('/dashboard');
+      return;
+    }
+
+    try {
+      const raw = localStorage.getItem(SAVED_CREDS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const lastPhone: string = parsed?.lastPhone || '';
+        const accounts: Record<string, string> = parsed?.accounts || {};
+        if (lastPhone) {
+          setPhone(lastPhone);
+          setMode('login');
+          const key = normalizeCameroonDigits(lastPhone);
+          if (accounts[key]) setPin(accounts[key]);
+        }
+      }
+    } catch {
+      // Ignore storage errors
     }
   }, [router]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handlePhoneChange(value: string) {
+    setPhone(value);
+    try {
+      const raw = localStorage.getItem(SAVED_CREDS_KEY);
+      if (!raw) return;
+      const accounts: Record<string, string> = JSON.parse(raw)?.accounts || {};
+      const key = normalizeCameroonDigits(value);
+      if (key.length === 9 && accounts[key]) {
+        setPin(accounts[key]);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+    async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError(null);
@@ -58,6 +99,19 @@ export default function AuthLandingPage() {
         if (mode === 'register') {
           markDeviceTrialUsed();
         }
+        try {
+          const raw = localStorage.getItem(SAVED_CREDS_KEY);
+          const existing = raw ? JSON.parse(raw) : {};
+          const accounts = { ...(existing.accounts || {}) };
+          const key = normalizeCameroonDigits(phone);
+          if (key) accounts[key] = pin;
+          localStorage.setItem(
+            SAVED_CREDS_KEY,
+            JSON.stringify({ lastPhone: phone.trim(), accounts })
+          );
+        } catch {
+          // Ignore storage errors
+        }
         localStorage.setItem('gce_user', JSON.stringify(data.user));
         router.push('/dashboard');
       }
@@ -67,7 +121,8 @@ export default function AuthLandingPage() {
       setLoading(false);
     }
   }
-    return (
+
+  return (
     <main className="min-h-screen flex flex-col justify-center items-center px-4 py-10 bg-slate-950">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center space-y-2">
@@ -84,8 +139,7 @@ export default function AuthLandingPage() {
             <InstallAppButton />
           </div>
         </div>
-
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-xl space-y-5">
+                <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-xl space-y-5">
           <div className="grid grid-cols-2 rounded-xl bg-slate-950 p-1 border border-slate-800">
             <button
               type="button"
@@ -116,7 +170,8 @@ export default function AuthLandingPage() {
               Log In
             </button>
           </div>
-                    <form onSubmit={handleSubmit} className="space-y-4">
+
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
                 Cameroon Phone Number
@@ -126,10 +181,12 @@ export default function AuthLandingPage() {
                 <span className="text-slate-400 text-sm mr-1">+237</span>
                 <input
                   type="tel"
+                  name="username"
+                  autoComplete="tel"
                   required
                   placeholder="677000000"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => handlePhoneChange(e.target.value)}
                   className="w-full bg-transparent py-2.5 text-white text-sm focus:outline-none"
                 />
               </div>
@@ -145,6 +202,8 @@ export default function AuthLandingPage() {
                 <KeyRound className="w-4 h-4 text-green-400 mr-2" />
                 <input
                   type="password"
+                  name="password"
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   inputMode="numeric"
                   pattern="\d{4,6}"
                   maxLength={6}
