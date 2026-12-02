@@ -11,7 +11,7 @@ import PaperSelector from '@/components/PaperSelector';
 import Paper1Simulator, { QuestionItem } from '@/components/Paper1Simulator';
 import StructuredPaperViewer from '@/components/StructuredPaperViewer';
 import InstallAppButton from '@/components/InstallAppButton';
-import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar, Swords } from 'lucide-react';
+import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar, Trophy } from 'lucide-react';
 
 export default function StudentDashboard() {
   const router = useRouter();
@@ -99,8 +99,8 @@ export default function StudentDashboard() {
     } finally {
       setLoading(false);
     }
-          }
-        if (!user) return null;
+  }
+    if (!user) return null;
 
   return (
     <AntiPiracyWrapper phoneNumber={user.phone_number}>
@@ -126,8 +126,8 @@ export default function StudentDashboard() {
                 <Upload className="w-3.5 h-3.5" /> Admin Upload
               </button>
             )}
-            <button onClick={() => router.push('/group-battle')} className="flex items-center gap-1 rounded-xl bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-bold text-white">
-              <Swords className="w-3.5 h-3.5" /> Study Battle
+            <button onClick={() => router.push('/group-battle')} className="flex items-center gap-1 rounded-xl bg-teal-600 hover:bg-teal-500 px-3 py-1.5 text-xs font-bold text-white">
+              <Trophy className="w-3.5 h-3.5" /> Study Group
             </button>
             <button onClick={() => router.push('/teacher')} className="flex items-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-bold text-white">
               <Users className="w-3.5 h-3.5" /> Class Portal
@@ -191,4 +191,5 @@ export default function StudentDashboard() {
       </div>
     </AntiPiracyWrapper>
   );
-}
+                              }
+      
