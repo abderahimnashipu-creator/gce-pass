@@ -40,7 +40,7 @@ function shuffleArray<T>(items: T[]): T[] {
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
-}
+     }
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -58,16 +58,17 @@ export async function POST(req: NextRequest) {
 
     await cleanupExpiredData(supabase);
 
-    // 1. Fetch Paper 1 catalog & open waiting rooms
     if (action === 'lobby_data') {
-      const [levelsRes, deptsRes, subjectsRes, papersRes, roomsRes] = await Promise.all([
-        supabase.from('levels').select('id, name, education_type').order('name'),
+      const [eduRes, levelsRes, deptsRes, subjectsRes, papersRes, roomsRes] = await Promise.all([
+        supabase.from('education_types').select('id, name').order('name'),
+        supabase.from('levels').select('id, name, education_type_id, is_active').order('name'),
         supabase.from('departments').select('id, name, level_id').order('name'),
         supabase.from('subjects').select('id, name, code, department_id').order('name'),
         supabase
           .from('papers')
           .select('id, subject_id, year, paper_number')
           .eq('paper_number', 1)
+          .eq('is_published', true)
           .order('year', { ascending: false }),
         supabase
           .from('active_battles')
@@ -84,6 +85,7 @@ export async function POST(req: NextRequest) {
         .select('room_code', { count: 'exact', head: true });
 
       return NextResponse.json({
+        eduTypes: eduRes.data || [],
         levels: levelsRes.data || [],
         departments: deptsRes.data || [],
         subjects: subjectsRes.data || [],
@@ -92,9 +94,8 @@ export async function POST(req: NextRequest) {
         activeRoomCount: totalActiveCount || 0,
         maxRooms: MAX_ACTIVE_ROOMS,
       });
-    }
-        // 2. Host creates a new 5-player room & fetches 50 shuffled multi-year questions
-    if (action === 'create') {
+  }
+                    if (action === 'create') {
       const { host_name, subject_title, years_label, paper_ids, duration_minutes, is_public } = body;
       if (!host_name || !Array.isArray(paper_ids) || paper_ids.length === 0) {
         return NextResponse.json({ error: 'Select a subject and at least 1 year.' }, { status: 400 });
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest) {
 
       if ((count || 0) >= MAX_ACTIVE_ROOMS) {
         return NextResponse.json(
-          { error: 'Evening Study Hall is full (100/100 live battles). Join an Open Room or try in 2 mins!' },
+          { error: 'Evening Study Hall is full (100/100 live rooms). Join an Open Room or try in 2 mins!' },
           { status: 429 }
         );
       }
@@ -152,7 +153,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ room_code: roomCode, duration_minutes: safeDuration, questions: deck });
     }
 
-    // 3. Validate room before joining / sync player count / start / finish (3-min cleanup)
     if (action === 'check_room') {
       const code = String(body.room_code || '').trim().toUpperCase();
       const { data: room } = await supabase
@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
 
       if (!room) return NextResponse.json({ error: 'Room not found or expired.' }, { status: 404 });
-      if (room.status !== 'waiting') return NextResponse.json({ error: 'Battle already started!' }, { status: 400 });
+      if (room.status !== 'waiting') return NextResponse.json({ error: 'Study group already started!' }, { status: 400 });
       if (room.player_count >= 5) return NextResponse.json({ error: 'Room is already full (5/5).' }, { status: 400 });
       return NextResponse.json({ room });
     }
@@ -202,5 +202,4 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
   }
-        }
-        
+}
