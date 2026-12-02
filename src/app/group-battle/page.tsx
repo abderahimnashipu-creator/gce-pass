@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { isSubscriptionActive } from '@/lib/offlineCache';
+import AntiPiracyWrapper from '@/components/AntiPiracyWrapper';
 import {
   ArrowLeft,
   Users,
@@ -155,7 +156,7 @@ export default function GroupBattlePage() {
     if (savedNick) setPlayerName(savedNick);
     fetchLobbyData(parsed.id);
   }, [router, fetchLobbyData]);
-                            useEffect(() => {
+    useEffect(() => {
     return () => {
       if (channelRef.current) supabase.removeChannel(channelRef.current);
     };
@@ -229,7 +230,7 @@ export default function GroupBattlePage() {
         }).catch(() => {});
       }
     });
-        ch.on('broadcast', { event: 'game_start' }, ({ payload }) => {
+                ch.on('broadcast', { event: 'game_start' }, ({ payload }) => {
       setDeck(payload.deck);
       setPlayers(payload.players);
       setSubjectTitle(payload.subjectTitle);
@@ -282,7 +283,7 @@ export default function GroupBattlePage() {
     if (initialDeck.length > 0) setDeck(initialDeck);
     setMatchSecondsLeft(durationMins * 60);
     setPhase('waiting');
-                 }
+                      }
     async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
@@ -380,7 +381,8 @@ export default function GroupBattlePage() {
   }
 
   async function handleStartBattle() {
-    if (!isHost || players.length !== 5 || !channelRef.current || !user) return;
+    const minRequired = user?.role === 'admin' ? 1 : 5;
+    if (!isHost || players.length < minRequired || !channelRef.current || !user) return;
     setLoading(true);
     await fetch('/api/group-battle', {
       method: 'POST',
@@ -480,7 +482,7 @@ export default function GroupBattlePage() {
     }, 1000);
     return () => clearInterval(timer);
   }, [phase, feedback, endBattle, submitAnswer]);
-            function shareWhatsAppInvite() {
+    function shareWhatsAppInvite() {
     const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
     const msg = `🏆 Join my GCE Study Group on GCE Pass Cameroon!\n\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👥 Need 5 players (${players.length}/5 joined)\n\nOpen Study Group here:\n${siteUrl}/group-battle`;
     window.location.href = 'whatsapp://send?text=' + encodeURIComponent(msg);
@@ -515,439 +517,439 @@ export default function GroupBattlePage() {
   const secs = String(matchSecondsLeft % 60).padStart(2, '0');
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white px-4 py-6 max-w-2xl mx-auto space-y-5">
-      {phase !== 'playing' && (
-        <div className="flex items-center justify-between">
-          <button
-            onClick={() => {
-              if (channelRef.current) supabase.removeChannel(channelRef.current);
-              router.push('/dashboard');
-            }}
-            className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl"
-          >
-            <ArrowLeft className="w-4 h-4" /> Dashboard
-          </button>
-          <span className="text-xs font-semibold text-teal-400 bg-teal-950/60 border border-teal-700/40 px-3 py-1 rounded-full">
-            Live Rooms: {activeRoomCount}/100
-          </span>
-        </div>
-      )}
-
-      {error && (
-        <div className="text-xs text-red-300 bg-red-950/70 border border-red-800 p-3 rounded-xl">
-          {error}
-        </div>
-      )}
-            {phase === 'lobby' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
-            <div className="flex items-center gap-2 text-teal-400">
-              <Trophy className="w-5 h-5" />
-              <h1 className="text-lg font-extrabold text-white">5-Player Evening Study Group</h1>
-            </div>
-            <p className="text-xs text-slate-400">
-              Gather 5 classmates, shuffle 50 multi-year GCE questions, and revise turn-by-turn for the Champion Cup.
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">1. Enter Your Name / Nickname</label>
-              <input
-                type="text"
-                maxLength={20}
-                placeholder="e.g. Junior, Clarisse, Boris..."
-                value={playerName}
-                onChange={(e) => setPlayerName(e.target.value)}
-                className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 rounded-xl bg-slate-900 p-1 border border-slate-800">
+    <AntiPiracyWrapper phoneNumber={user.phone_number}>
+      <main className="min-h-screen bg-slate-950 text-white px-4 py-6 max-w-2xl mx-auto space-y-5">
+        {phase !== 'playing' && (
+          <div className="flex items-center justify-between">
             <button
-              type="button"
-              onClick={() => { setLobbyTab('host'); setError(null); }}
-              className={`py-2.5 text-xs font-extrabold rounded-lg transition ${
-                lobbyTab === 'host' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
+              onClick={() => {
+                if (channelRef.current) supabase.removeChannel(channelRef.current);
+                router.push('/dashboard');
+              }}
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl"
             >
-              🏠 Host Study Group
+              <ArrowLeft className="w-4 h-4" /> Dashboard
             </button>
-            <button
-              type="button"
-              onClick={() => { setLobbyTab('join'); setError(null); }}
-              className={`py-2.5 text-xs font-extrabold rounded-lg transition ${
-                lobbyTab === 'join' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              🔑 Join Friend&apos;s Room
-            </button>
+            <span className="text-xs font-semibold text-teal-400 bg-teal-950/60 border border-teal-700/40 px-3 py-1 rounded-full">
+              Live Rooms: {activeRoomCount}/100
+            </span>
           </div>
+        )}
 
-          {lobbyTab === 'host' ? (
-            <form onSubmit={handleCreateRoom} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3.5">
-              <h2 className="text-sm font-extrabold text-white">Pick Subject &amp; Years to Host</h2>
-
-              <select
-                value={selectedEdu}
-                onChange={(e) => {
-                  setSelectedEdu(e.target.value);
-                  setSelectedLevel(''); setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
-                }}
-                className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-              >
-                <option value="">🎓 Select Education Type</option>
-                {eduTypes.map((ed) => <option key={ed.id} value={ed.id}>{ed.name}</option>)}
-              </select>
-
-              {selectedEdu && (
-                <select
-                  value={selectedLevel}
-                  onChange={(e) => {
-                    setSelectedLevel(e.target.value);
-                    setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
-                  }}
-                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                >
-                  <option value="">📊 Select Level</option>
-                  {filteredLevels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-                </select>
-              )}
-
-              {selectedLevel && (
-                <select
-                  value={selectedDept}
-                  onChange={(e) => {
-                    setSelectedDept(e.target.value);
-                    setSelectedSubject(''); setSelectedPaperIds([]);
-                  }}
-                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                >
-                  <option value="">🏛️ Select Department</option>
-                  {filteredDepts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </select>
-              )}
-
-              {selectedDept && (
-                <select
-                  value={selectedSubject}
-                  onChange={(e) => { setSelectedSubject(e.target.value); setSelectedPaperIds([]); }}
-                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                >
-                  <option value="">📚 Select Subject</option>
-                  {filteredSubjects.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
-                </select>
-              )}
-                            {selectedSubject && (
-                <div className="space-y-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
-                  <div className="text-xs font-bold text-teal-300">
-                    📅 Tap Years to Mix &amp; Shuffle (Up to 50 Questions):
-                  </div>
-                  {subjectPapers.length === 0 ? (
-                    <div className="text-xs text-slate-400">No Paper 1 exams uploaded for this subject yet.</div>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {subjectPapers.map((p) => {
-                        const checked = selectedPaperIds.includes(p.id);
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() =>
-                              setSelectedPaperIds((prev) =>
-                                checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]
-                              )
-                            }
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                              checked
-                                ? 'bg-teal-600 border-teal-400 text-white'
-                                : 'bg-slate-800 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {checked ? '✓ ' : ''}{p.year}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Match Timer</label>
-                  <select
-                    value={durationMinutes}
-                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                  >
-                    <option value={10}>10 Minutes</option>
-                    <option value={15}>15 Minutes</option>
-                    <option value={20}>20 Minutes</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Room Visibility</label>
-                  <select
-                    value={isPublicRoom ? 'open' : 'private'}
-                    onChange={(e) => setIsPublicRoom(e.target.value === 'open')}
-                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                  >
-                    <option value="open">🌐 Open (Anyone Can Join)</option>
-                    <option value="private">🔒 Private (Code Only)</option>
-                  </select>
-                </div>
+        {error && (
+          <div className="text-xs text-red-300 bg-red-950/70 border border-red-800 p-3 rounded-xl">
+            {error}
+          </div>
+        )}
+                {phase === 'lobby' && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+              <div className="flex items-center gap-2 text-teal-400">
+                <Trophy className="w-5 h-5" />
+                <h1 className="text-lg font-extrabold text-white">5-Player Evening Study Group</h1>
               </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-50"
-              >
-                {loading ? 'Creating Room...' : 'Create 5-Player Room & Get Code'}
-              </button>
-            </form>
-          ) : (
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
-              <h2 className="text-sm font-extrabold text-white">Enter Friend&apos;s Room Code</h2>
-              <div className="flex gap-2">
+              <p className="text-xs text-slate-400">
+                Gather 5 classmates, shuffle 50 multi-year GCE questions, and revise turn-by-turn for the Champion Cup.
+              </p>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">1. Enter Your Name / Nickname</label>
                 <input
                   type="text"
-                  placeholder="GCE-482"
-                  value={joinCodeInput}
-                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                  className="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold uppercase text-white focus:outline-none"
+                  maxLength={20}
+                  placeholder="e.g. Junior, Clarisse, Boris..."
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none"
                 />
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleJoinRoom(joinCodeInput)}
-                  className="rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
-                >
-                  Join Room
-                </button>
-              </div>
-
-              {openRooms.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-800">
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
-                    Open Study Rooms ({openRooms.length})
-                  </div>
-                  {openRooms.map((r) => (
-                    <div key={r.room_code} className="flex items-center justify-between gap-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
-                      <div>
-                        <div className="text-xs font-bold text-white">{r.subject_title}</div>
-                        <div className="text-[11px] text-slate-400">
-                          Host: {r.host_name} • {r.years_label} • {r.player_count}/5 players • {r.duration_minutes}m
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => handleJoinRoom(r.room_code)}
-                        className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white"
-                      >
-                        Join
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-                            {phase === 'waiting' && (
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-5">
-          <div className="text-center space-y-1">
-            <div className="text-xs uppercase tracking-wider text-teal-400 font-bold">Share This Room Code</div>
-            <div className="text-3xl font-black tracking-widest text-white">{roomCode}</div>
-            <div className="text-xs text-slate-400">{subjectTitle} • {yearsLabel} • {durationMinutes} mins</div>
-          </div>
-
-          <button
-            type="button"
-            onClick={shareWhatsAppInvite}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-green-600 hover:bg-green-500 text-xs font-extrabold text-white"
-          >
-            <Share2 className="w-4 h-4" /> Invite Friends on WhatsApp ({players.length}/5)
-          </button>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-              <span className="flex items-center gap-1"><Users className="w-4 h-4 text-teal-400" /> Players Joined</span>
-              <span>{players.length} / 5 Required</span>
-            </div>
-            {[0, 1, 2, 3, 4].map((slot) => {
-              const p = players[slot];
-              return (
-                <div
-                  key={slot}
-                  className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 border text-xs font-bold ${
-                    p ? 'bg-slate-800 border-teal-500/40 text-white' : 'bg-slate-950 border-slate-800 text-slate-500'
-                  }`}
-                >
-                  <span>{p ? `${slot + 1}. ${p.name}` : `${slot + 1}. Waiting for student...`}</span>
-                  {p && <span className="text-teal-400">Ready</span>}
-                </div>
-              );
-            })}
-          </div>
-
-          {isHost ? (
-            <button
-              type="button"
-              disabled={players.length !== 5 || loading}
-              onClick={handleStartBattle}
-              className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-40"
-            >
-              {players.length === 5
-                ? `🔥 Start ${deck.length}-Question Study Group!`
-                : `Waiting for ${5 - players.length} more player(s)...`}
-            </button>
-          ) : (
-            <div className="text-center text-xs text-amber-300 bg-amber-950/40 border border-amber-700/40 p-3 rounded-xl">
-              Waiting for Host to start once 5/5 players join...
-            </div>
-          )}
-        </div>
-      )}
-
-      {phase === 'playing' && currentQuestion && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between rounded-2xl bg-slate-900 border border-slate-800 p-3">
-            <div className="flex items-center gap-3 text-xs font-extrabold">
-              <span className="flex items-center gap-1 text-amber-300">
-                <Clock className="w-4 h-4" /> {mins}:{secs}
-              </span>
-              <span className="text-slate-300">Q{qIndex + 1}/{deck.length}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowSurrenderConfirm(true)}
-              className="flex items-center gap-1 rounded-xl bg-red-600/20 border border-red-500/50 px-3 py-1.5 text-xs font-extrabold text-red-300"
-            >
-              <Flag className="w-3.5 h-3.5" /> Surrender
-            </button>
-          </div>
-
-          {showSurrenderConfirm && (
-            <div className="rounded-2xl bg-red-950/90 border border-red-700 p-4 space-y-3">
-              <div className="text-xs font-bold text-white">
-                Surrender and leave the Evening Study Hall? You cannot rejoin this match.
-              </div>
-              <div className="flex gap-2">
-                <button type="button" onClick={handleSurrender} className="flex-1 py-2 rounded-xl bg-red-600 text-xs font-extrabold text-white">
-                  Yes, Surrender
-                </button>
-                <button type="button" onClick={() => setShowSurrenderConfirm(false)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold text-white">
-                  Stay in Hall
-                </button>
               </div>
             </div>
-          )}
 
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {sortedLeaderboard.map((p, idx) => (
-              <div
-                key={p.id}
-                className={`shrink-0 rounded-xl px-3 py-2 border text-xs ${
-                  p.id === activePlayer?.id ? 'bg-teal-950/80 border-teal-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'
+            <div className="grid grid-cols-2 rounded-xl bg-slate-900 p-1 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => { setLobbyTab('host'); setError(null); }}
+                className={`py-2.5 text-xs font-extrabold rounded-lg transition ${
+                  lobbyTab === 'host' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <div className="font-extrabold">#{idx + 1} {p.name} {p.surrendered ? '🏳️' : ''}</div>
-                <div className="text-teal-400 font-bold">{p.score} pts</div>
-              </div>
-            ))}
-          </div>
-
-          <div className={`rounded-2xl p-4 border space-y-4 ${isMyTurn ? 'bg-slate-900 border-teal-500 shadow-lg shadow-teal-950/50' : 'bg-slate-900 border-slate-800'}`}>
-            <div className="flex items-center justify-between">
-              <span className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${isMyTurn ? 'bg-teal-600 text-white' : 'bg-slate-800 text-amber-300'}`}>
-                {isMyTurn ? '🔥 YOUR TURN!' : `⏳ ${activePlayer?.name}'s Turn`}
-              </span>
-              <span className="text-xs font-extrabold text-slate-300">{turnSecondsLeft}s</span>
+                🏠 Host Study Group
+              </button>
+              <button
+                type="button"
+                onClick={() => { setLobbyTab('join'); setError(null); }}
+                className={`py-2.5 text-xs font-extrabold rounded-lg transition ${
+                  lobbyTab === 'join' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                🔑 Join Friend&apos;s Room
+              </button>
             </div>
 
-            <p className="text-sm font-semibold leading-relaxed text-white">{currentQuestion.question_text}</p>
+            {lobbyTab === 'host' ? (
+              <form onSubmit={handleCreateRoom} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3.5">
+                <h2 className="text-sm font-extrabold text-white">Pick Subject &amp; Years to Host</h2>
+
+                <select
+                  value={selectedEdu}
+                  onChange={(e) => {
+                    setSelectedEdu(e.target.value);
+                    setSelectedLevel(''); setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
+                  }}
+                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                >
+                  <option value="">🎓 Select Education Type</option>
+                  {eduTypes.map((ed) => <option key={ed.id} value={ed.id}>{ed.name}</option>)}
+                </select>
+
+                {selectedEdu && (
+                  <select
+                    value={selectedLevel}
+                    onChange={(e) => {
+                      setSelectedLevel(e.target.value);
+                      setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
+                    }}
+                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                  >
+                    <option value="">📊 Select Level</option>
+                    {filteredLevels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  </select>
+                )}
+
+                {selectedLevel && (
+                  <select
+                    value={selectedDept}
+                    onChange={(e) => {
+                      setSelectedDept(e.target.value);
+                      setSelectedSubject(''); setSelectedPaperIds([]);
+                    }}
+                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                  >
+                    <option value="">🏛️ Select Department</option>
+                    {filteredDepts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                )}
+
+                {selectedDept && (
+                  <select
+                    value={selectedSubject}
+                    onChange={(e) => { setSelectedSubject(e.target.value); setSelectedPaperIds([]); }}
+                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                  >
+                    <option value="">📚 Select Subject</option>
+                    {filteredSubjects.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
+                  </select>
+                )}
+                                {selectedSubject && (
+                  <div className="space-y-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
+                    <div className="text-xs font-bold text-teal-300">
+                      📅 Tap Years to Mix &amp; Shuffle (Up to 50 Questions):
+                    </div>
+                    {subjectPapers.length === 0 ? (
+                      <div className="text-xs text-slate-400">No Paper 1 exams uploaded for this subject yet.</div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {subjectPapers.map((p) => {
+                          const checked = selectedPaperIds.includes(p.id);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedPaperIds((prev) =>
+                                  checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                                )
+                              }
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                                checked
+                                  ? 'bg-teal-600 border-teal-400 text-white'
+                                  : 'bg-slate-800 border-slate-700 text-slate-300'
+                              }`}
+                            >
+                              {checked ? '✓ ' : ''}{p.year}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Match Timer</label>
+                    <select
+                      value={durationMinutes}
+                      onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                      className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                    >
+                      <option value={10}>10 Minutes</option>
+                      <option value={15}>15 Minutes</option>
+                      <option value={20}>20 Minutes</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Room Visibility</label>
+                    <select
+                      value={isPublicRoom ? 'open' : 'private'}
+                      onChange={(e) => setIsPublicRoom(e.target.value === 'open')}
+                      className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
+                    >
+                      <option value="open">🌐 Open (Anyone Can Join)</option>
+                      <option value="private">🔒 Private (Code Only)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-50"
+                >
+                  {loading ? 'Creating Room...' : 'Create 5-Player Room & Get Code'}
+                </button>
+              </form>
+            ) : (
+              <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+                <h2 className="text-sm font-extrabold text-white">Enter Friend&apos;s Room Code</h2>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="GCE-482"
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                    className="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold uppercase text-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleJoinRoom(joinCodeInput)}
+                    className="rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
+                  >
+                    Join Room
+                  </button>
+                </div>
+
+                {openRooms.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-800">
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                      Open Study Rooms ({openRooms.length})
+                    </div>
+                    {openRooms.map((r) => (
+                      <div key={r.room_code} className="flex items-center justify-between gap-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
+                        <div>
+                          <div className="text-xs font-bold text-white">{r.subject_title}</div>
+                          <div className="text-[11px] text-slate-400">
+                            Host: {r.host_name} • {r.years_label} • {r.player_count}/5 players • {r.duration_minutes}m
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => handleJoinRoom(r.room_code)}
+                          className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white"
+                        >
+                          Join
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+                {phase === 'waiting' && (
+          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-5">
+            <div className="text-center space-y-1">
+              <div className="text-xs uppercase tracking-wider text-teal-400 font-bold">Share This Room Code</div>
+              <div className="text-3xl font-black tracking-widest text-white">{roomCode}</div>
+              <div className="text-xs text-slate-400">{subjectTitle} • {yearsLabel} • {durationMinutes} mins</div>
+            </div>
+
+            <button
+              type="button"
+              onClick={shareWhatsAppInvite}
+              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-green-600 hover:bg-green-500 text-xs font-extrabold text-white"
+            >
+              <Share2 className="w-4 h-4" /> Invite Friends on WhatsApp ({players.length}/5)
+            </button>
 
             <div className="space-y-2">
-              {(['A', 'B', 'C', 'D'] as const).map((letter) => {
-                const text = currentQuestion[`option_${letter.toLowerCase()}`];
-                if (!text) return null;
+              <div className="flex items-center justify-between text-xs font-bold text-slate-300">
+                <span className="flex items-center gap-1"><Users className="w-4 h-4 text-teal-400" /> Players Joined</span>
+                <span>{players.length} / 5 Required</span>
+              </div>
+              {[0, 1, 2, 3, 4].map((slot) => {
+                const p = players[slot];
                 return (
-                  <button
-                    key={letter}
-                    type="button"
-                    disabled={!isMyTurn}
-                    onClick={() => submitAnswer(letter)}
-                    className={`w-full text-left rounded-xl p-3 border text-xs font-medium transition ${
-                      isMyTurn
-                        ? 'bg-slate-800 hover:bg-teal-900/50 border-slate-700 hover:border-teal-400 text-white'
-                        : 'bg-slate-950 border-slate-800 text-slate-400 opacity-75'
+                  <div
+                    key={slot}
+                    className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 border text-xs font-bold ${
+                      p ? 'bg-slate-800 border-teal-500/40 text-white' : 'bg-slate-950 border-slate-800 text-slate-500'
                     }`}
                   >
-                    <span className="font-extrabold text-teal-400 mr-2">{letter}.</span>
-                    {text}
-                  </button>
+                    <span>{p ? `${slot + 1}. ${p.name}` : `${slot + 1}. Waiting for student...`}</span>
+                    {p && <span className="text-teal-400">Ready</span>}
+                  </div>
                 );
               })}
             </div>
 
-            {feedback && (
-              <div className={`rounded-xl p-3 border text-xs space-y-1 ${feedback.isCorrect ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200' : 'bg-red-950/80 border-red-500 text-red-200'}`}>
-                <div className="flex items-center gap-1.5 font-extrabold">
-                  {feedback.isCorrect ? (
-                    <><CheckCircle2 className="w-4 h-4 text-emerald-400" /> {feedback.playerName} got +10 pts!</>
-                  ) : (
-                    <><XCircle className="w-4 h-4 text-red-400" /> {feedback.playerName} chose {feedback.selectedOption} (Answer: {feedback.correctOption})</>
-                  )}
-                </div>
-                {feedback.explanation && <p className="text-slate-200">{feedback.explanation}</p>}
+            {isHost ? (
+              <button
+                type="button"
+                disabled={(user?.role === 'admin' ? players.length < 1 : players.length !== 5) || loading}
+                onClick={handleStartBattle}
+                className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-40"
+              >
+                {players.length === 5 || user?.role === 'admin'
+                  ? `🔥 Start ${deck.length}-Question Study Group${players.length < 5 ? ' (Admin Solo Test)' : '!'}`
+                  : `Waiting for ${5 - players.length} more player(s)...`}
+              </button>
+            ) : (
+              <div className="text-center text-xs text-amber-300 bg-amber-950/40 border border-amber-700/40 p-3 rounded-xl">
+                Waiting for Host to start once 5/5 players join...
               </div>
             )}
           </div>
-        </div>
-      )}
-
-      {phase === 'finished' && (
-        <div className="rounded-2xl bg-slate-900 border border-amber-500/40 p-5 space-y-5">
-          <div className="text-center space-y-1">
-            <Sparkles className="w-7 h-7 text-amber-400 mx-auto" />
-            <h2 className="text-xl font-black text-white">Study Group Finished!</h2>
-            <p className="text-xs text-slate-400">{subjectTitle} • Room closes in 3 mins</p>
-          </div>
-
-          <div className="space-y-2.5">
-            {sortedLeaderboard.map((p, idx) => (
-              <div
-                key={p.id}
-                className={`flex items-center justify-between rounded-xl px-4 py-3 border ${
-                  idx === 0 ? 'bg-amber-950/40 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'
-                }`}
-              >
-                <div className="flex items-center gap-2 font-extrabold text-sm">
-                  <span>{idx === 0 ? '🏆' : `#${idx + 1}`}</span>
-                  <span>{p.name}</span>
-                  {idx === 0 && (
-                    <span className="inline-flex items-center gap-1 text-[10px] bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full font-black">
-                      <Trophy className="w-3 h-3" /> CHAMPION
-                    </span>
-                  )}
-                  {p.surrendered && <span className="text-[10px] text-red-400">(Surrendered)</span>}
-                </div>
-                <span className="font-black text-teal-400 text-sm">{p.score} pts</span>
+        )}
+                {phase === 'playing' && currentQuestion && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-2xl bg-slate-900 border border-slate-800 p-3">
+              <div className="flex items-center gap-3 text-xs font-extrabold">
+                <span className="flex items-center gap-1 text-amber-300">
+                  <Clock className="w-4 h-4" /> {mins}:{secs}
+                </span>
+                <span className="text-slate-300">Q{qIndex + 1}/{deck.length}</span>
               </div>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => setShowSurrenderConfirm(true)}
+                className="flex items-center gap-1 rounded-xl bg-red-600/20 border border-red-500/50 px-3 py-1.5 text-xs font-extrabold text-red-300"
+              >
+                <Flag className="w-3.5 h-3.5" /> Surrender
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => shareWhatsAppPodium(sortedLeaderboard)}
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-green-600 hover:bg-green-500 text-xs font-extrabold text-white"
-          >
-            <Share2 className="w-4 h-4" /> Share 🏆 Podium on WhatsApp
-          </button>
-        </div>
-      )}
-    </main>
+            {showSurrenderConfirm && (
+              <div className="rounded-2xl bg-red-950/90 border border-red-700 p-4 space-y-3">
+                <div className="text-xs font-bold text-white">
+                  Surrender and leave the Evening Study Hall? You cannot rejoin this match.
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={handleSurrender} className="flex-1 py-2 rounded-xl bg-red-600 text-xs font-extrabold text-white">
+                    Yes, Surrender
+                  </button>
+                  <button type="button" onClick={() => setShowSurrenderConfirm(false)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold text-white">
+                    Stay in Hall
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {sortedLeaderboard.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className={`shrink-0 rounded-xl px-3 py-2 border text-xs ${
+                    p.id === activePlayer?.id ? 'bg-teal-950/80 border-teal-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'
+                  }`}
+                >
+                  <div className="font-extrabold">#{idx + 1} {p.name} {p.surrendered ? '🏳️' : ''}</div>
+                  <div className="text-teal-400 font-bold">{p.score} pts</div>
+                </div>
+              ))}
+            </div>
+                        <div className={`rounded-2xl p-4 border space-y-4 ${isMyTurn ? 'bg-slate-900 border-teal-500 shadow-lg shadow-teal-950/50' : 'bg-slate-900 border-slate-800'}`}>
+              <div className="flex items-center justify-between">
+                <span className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${isMyTurn ? 'bg-teal-600 text-white' : 'bg-slate-800 text-amber-300'}`}>
+                  {isMyTurn ? '🔥 YOUR TURN!' : `⏳ ${activePlayer?.name}'s Turn`}
+                </span>
+                <span className="text-xs font-extrabold text-slate-300">{turnSecondsLeft}s</span>
+              </div>
+
+              <p className="text-sm font-semibold leading-relaxed text-white">{currentQuestion.question_text}</p>
+
+              <div className="space-y-2">
+                {(['A', 'B', 'C', 'D'] as const).map((letter) => {
+                  const text = currentQuestion[`option_${letter.toLowerCase()}`];
+                  if (!text) return null;
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      disabled={!isMyTurn}
+                      onClick={() => submitAnswer(letter)}
+                      className={`w-full text-left rounded-xl p-3 border text-xs font-medium transition ${
+                        isMyTurn
+                          ? 'bg-slate-800 hover:bg-teal-900/50 border-slate-700 hover:border-teal-400 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 opacity-75'
+                      }`}
+                    >
+                      <span className="font-extrabold text-teal-400 mr-2">{letter}.</span>
+                      {text}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {feedback && (
+                <div className={`rounded-xl p-3 border text-xs space-y-1 ${feedback.isCorrect ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200' : 'bg-red-950/80 border-red-500 text-red-200'}`}>
+                  <div className="flex items-center gap-1.5 font-extrabold">
+                    {feedback.isCorrect ? (
+                      <><CheckCircle2 className="w-4 h-4 text-emerald-400" /> {feedback.playerName} got +10 pts!</>
+                    ) : (
+                      <><XCircle className="w-4 h-4 text-red-400" /> {feedback.playerName} chose {feedback.selectedOption} (Answer: {feedback.correctOption})</>
+                    )}
+                  </div>
+                  {feedback.explanation && <p className="text-slate-200">{feedback.explanation}</p>}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {phase === 'finished' && (
+          <div className="rounded-2xl bg-slate-900 border border-amber-500/40 p-5 space-y-5">
+            <div className="text-center space-y-1">
+              <Sparkles className="w-7 h-7 text-amber-400 mx-auto" />
+              <h2 className="text-xl font-black text-white">Study Group Finished!</h2>
+              <p className="text-xs text-slate-400">{subjectTitle} • Room closes in 3 mins</p>
+            </div>
+
+            <div className="space-y-2.5">
+              {sortedLeaderboard.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className={`flex items-center justify-between rounded-xl px-4 py-3 border ${
+                    idx === 0 ? 'bg-amber-950/40 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-extrabold text-sm">
+                    <span>{idx === 0 ? '🏆' : `#${idx + 1}`}</span>
+                    <span>{p.name}</span>
+                    {idx === 0 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full font-black">
+                        <Trophy className="w-3 h-3" /> CHAMPION
+                      </span>
+                    )}
+                    {p.surrendered && <span className="text-[10px] text-red-400">(Surrendered)</span>}
+                  </div>
+                  <span className="font-black text-teal-400 text-sm">{p.score} pts</span>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => shareWhatsAppPodium(sortedLeaderboard)}
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-green-600 hover:bg-green-500 text-xs font-extrabold text-white"
+            >
+              <Share2 className="w-4 h-4" /> Share 🏆 Podium on WhatsApp
+            </button>
+          </div>
+        )}
+      </main>
+    </AntiPiracyWrapper>
   );
-                }
+                        }
