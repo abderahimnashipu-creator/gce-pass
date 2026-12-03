@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { isSubscriptionActive } from '@/lib/offlineCache';
+import { recordStudyGroupResult } from '@/lib/masteryTracker';
 import AntiPiracyWrapper from '@/components/AntiPiracyWrapper';
 import {
   ArrowLeft,
@@ -577,6 +578,20 @@ export default function GroupBattlePage() {
   const isMyTurn = Boolean(activePlayer && activePlayer.id === user.id && !activePlayer.surrendered);
   const currentQuestion = deck[qIndex];
   const sortedLeaderboard = [...players].sort((a, b) => b.score - a.score);
+  const recordedFinishRef = useRef(false);
+  useEffect(() => {
+    if (phase === 'finished' && !recordedFinishRef.current && user && sortedLeaderboard.length > 0) {
+      recordedFinishRef.current = true;
+      const me = players.find((p) => p.id === user.id);
+      const topScore = sortedLeaderboard[0]?.score ?? 0;
+      const won = Boolean(me && !me.surrendered && me.score === topScore && topScore > 0);
+      recordStudyGroupResult(won);
+    }
+    if (phase === 'lobby') {
+      recordedFinishRef.current = false;
+    }
+  }, [phase, user, players, sortedLeaderboard]);
+  
   const mins = String(Math.floor(matchSecondsLeft / 60)).padStart(2, '0');
   const secs = String(matchSecondsLeft % 60).padStart(2, '0');
 
