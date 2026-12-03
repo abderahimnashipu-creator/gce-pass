@@ -298,7 +298,7 @@ export default function GroupBattlePage() {
           setTurnIndex(payload.nextTurnIndex);
           setTurnSecondsLeft(30);
         }
-      }, 15000);
+      }, 12000);
     });
           ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
       setPlayers(payload.players);
@@ -550,22 +550,25 @@ export default function GroupBattlePage() {
     }, 1000);
     return () => clearInterval(timer);
   }, [phase, endBattle, submitAnswer]);
-    function shareWhatsAppInvite() {
+      function shareWhatsAppInvite() {
+    const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
     const text = encodeURIComponent(
-      `🏆 Join my GCE Study Group on GCE PASS!\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👉 Open: https://vercel.app`
+      `🏆 Join my GCE Study Group on GCE PASS!\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👉 Open: ${siteUrl}`
     );
-    window.open(`https://wa.me{text}`, '_blank');
+    window.location.href = `whatsapp://send?text=${text}`;
   }
 
   function shareWhatsAppPodium(ranked: Player[]) {
+    const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
     const lines = ranked
       .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}: ${p.score} pts`)
       .join('\n');
     const text = encodeURIComponent(
-      `🎉 GCE Study Group Results (${subjectTitle})!\n${lines}\n👉 Revise with us: https://vercel.app`
+      `🎉 GCE Study Group Results (${subjectTitle})!\n${lines}\n👉 Revise with us: ${siteUrl}`
     );
-    window.open(`https://wa.me{text}`, '_blank');
+    window.location.href = `whatsapp://send?text=${text}`;
   }
+
     const recordedFinishRef = useRef(false);
   useEffect(() => {
     if (phase === 'finished' && !recordedFinishRef.current && user && players.length > 0) {
