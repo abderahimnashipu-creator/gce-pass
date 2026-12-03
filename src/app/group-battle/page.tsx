@@ -33,7 +33,7 @@ interface TurnFeedback {
   explanation: string;
 }
 
-function saveMissedQuestionToBank(q: any, subjectTitle: string) {
+function saveMissedQuestionToBank(q: any, subjectTitle: string, selectedAnswer?: string) {
   try {
     const key = 'gce_pass_mistake_bank_v1';
     const raw = localStorage.getItem(key);
@@ -49,6 +49,7 @@ function saveMissedQuestionToBank(q: any, subjectTitle: string) {
           C: q.option_c || '',
           D: q.option_d || '',
         },
+        selected_answer: selectedAnswer || '',
         static_correct_answer: q.static_correct_answer,
         static_explanation: q.static_explanation || '',
         diagram_url: q.diagram_url ?? null,
@@ -58,7 +59,6 @@ function saveMissedQuestionToBank(q: any, subjectTitle: string) {
     }
   } catch {}
 }
-
 export default function GroupBattlePage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
@@ -96,8 +96,11 @@ export default function GroupBattlePage() {
   const [matchSecondsLeft, setMatchSecondsLeft] = useState(900);
   const [turnSecondsLeft, setTurnSecondsLeft] = useState(30);
   const [feedback, setFeedback] = useState<TurnFeedback | null>(null);
+  const [revealSecondsLeft, setRevealSecondsLeft] = useState(0);
   const [showSurrenderConfirm, setShowSurrenderConfirm] = useState(false);
-    const channelRef = useRef<any>(null);
+
+  const channelRef = useRef<any>(null);
+  const feedbackRef = useRef<TurnFeedback | null>(null);
   const stateRef = useRef({
     players: [] as Player[],
     deck: [] as any[],
@@ -109,6 +112,9 @@ export default function GroupBattlePage() {
     subjectTitle: '',
     userId: '',
   });
+      useEffect(() => {
+    feedbackRef.current = feedback;
+  }, [feedback]);
 
   useEffect(() => {
     stateRef.current = {
@@ -157,11 +163,43 @@ export default function GroupBattlePage() {
     if (savedNick) setPlayerName(savedNick);
     fetchLobbyData(parsed.id);
   }, [router, fetchLobbyData]);
-    useEffect(() => {
+
+  useEffect(() => {
     return () => {
       if (channelRef.current) supabase.removeChannel(channelRef.current);
     };
   }, []);
+                    useEffect(() => {
+    if (phase !== 'playing') return;
+
+    window.history.pushState({ battleLock: true }, '', window.location.href);
+
+    const handlePopState = () => {
+      window.history.pushState({ battleLock: true }, '', window.location.href);
+      setShowSurrenderConfirm(true);
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        setShowSurrenderConfirm(true);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [phase]);
 
   const endBattle = useCallback(async (finalPlayers: Player[]) => {
     if (stateRef.current.phase === 'finished') return;
@@ -189,8 +227,7 @@ export default function GroupBattlePage() {
     }
     return currentIdx;
   }
-
-  function connectToRoomChannel(
+    function connectToRoomChannel(
     code: string, myId: string, myName: string, hostFlag: boolean,
     initialDeck: any[], durationMins: number, subj: string, yrs: string
   ) {
@@ -231,7 +268,8 @@ export default function GroupBattlePage() {
         }).catch(() => {});
       }
     });
-                ch.on('broadcast', { event: 'game_start' }, ({ payload }) => {
+
+    ch.on('broadcast', { event: 'game_start' }, ({ payload }) => {
       setDeck(payload.deck);
       setPlayers(payload.players);
       setSubjectTitle(payload.subjectTitle);
@@ -241,14 +279,17 @@ export default function GroupBattlePage() {
       setQIndex(0);
       setTurnIndex(0);
       setFeedback(null);
+      setRevealSecondsLeft(0);
       setPhase('playing');
     });
 
     ch.on('broadcast', { event: 'turn_result' }, ({ payload }) => {
       setPlayers(payload.players);
       setFeedback(payload.feedback);
+      setRevealSecondsLeft(15);
       setTimeout(() => {
         setFeedback(null);
+        setRevealSecondsLeft(0);
         if (payload.finished) {
           endBattle(payload.players);
         } else {
@@ -256,10 +297,9 @@ export default function GroupBattlePage() {
           setTurnIndex(payload.nextTurnIndex);
           setTurnSecondsLeft(30);
         }
-      }, 12000);
+      }, 15000);
     });
-
-    ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
+          ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
       setPlayers(payload.players);
       const activeLeft = payload.players.filter((p: Player) => !p.surrendered);
       if (activeLeft.length <= 1) {
@@ -284,8 +324,9 @@ export default function GroupBattlePage() {
     if (initialDeck.length > 0) setDeck(initialDeck);
     setMatchSecondsLeft(durationMins * 60);
     setPhase('waiting');
-                      }
-    async function handleCreateRoom(e: React.FormEvent) {
+  }
+
+  async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
     const cleanName = playerName.trim();
@@ -338,7 +379,7 @@ export default function GroupBattlePage() {
     } finally {
       setLoading(false);
     }
-    }
+  }
     async function handleJoinRoom(codeToJoin: string) {
     if (!user) return;
     const cleanName = playerName.trim();
@@ -411,7 +452,7 @@ export default function GroupBattlePage() {
   }
     const submitAnswer = useCallback(async (chosenOption: string) => {
     const s = stateRef.current;
-    if (s.phase !== 'playing' || !channelRef.current) return;
+    if (s.phase !== 'playing' || !channelRef.current || feedbackRef.current) return;
     const activePlayer = s.players[s.turnIndex];
     const currentQ = s.deck[s.qIndex];
     if (!activePlayer || !currentQ) return;
@@ -471,49 +512,52 @@ export default function GroupBattlePage() {
         if (prev <= 1) { endBattle(stateRef.current.players); return 0; }
         return prev - 1;
       });
+      if (feedbackRef.current) {
+        setRevealSecondsLeft((prev) => (prev > 1 ? prev - 1 : 0));
+        return;
+      }
       setTurnSecondsLeft((prev) => {
-        if (feedback) return prev;
         if (prev <= 1) {
-          const activeP = stateRef.current.players[stateRef.current.turnIndex];
-          if (activeP && activeP.id === stateRef.current.userId) submitAnswer('TIMEOUT');
+          const s = stateRef.current;
+          const activePlayer = s.players[s.turnIndex];
+          if (activePlayer && activePlayer.id === s.userId) {
+            submitAnswer('TIMEOUT');
+          }
           return 30;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [phase, feedback, endBattle, submitAnswer]);
+  }, [phase, endBattle, submitAnswer]);
     function shareWhatsAppInvite() {
-    const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    const msg = `🏆 Join my GCE Study Group on GCE Pass Cameroon!\n\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👥 Need 5 players (${players.length}/5 joined)\n\nOpen Study Group here:\n${siteUrl}/group-battle`;
-    window.location.href = 'whatsapp://send?text=' + encodeURIComponent(msg);
+    const text = encodeURIComponent(
+      `🏆 Join my GCE Study Group on GCE PASS!\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👉 Open: https://vercel.app`
+    );
+    window.open(`https://wa.me{text}`, '_blank');
   }
 
-  function shareWhatsAppPodium(sorted: Player[]) {
-    const winner = sorted[0];
-    const lines = sorted
-      .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}: ${p.score} pts${p.surrendered ? ' (Surrendered)' : ''}`)
+  function shareWhatsAppPodium(ranked: Player[]) {
+    const lines = ranked
+      .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}: ${p.score} pts`)
       .join('\n');
-    const msg = `🏆 GCE Study Group Results — ${subjectTitle}!\n\nChampion: ${winner?.name} 👑\n\n${lines}\n\nRevise with friends on GCE Pass Cameroon!`;
-    window.location.href = 'whatsapp://send?text=' + encodeURIComponent(msg);
+    const text = encodeURIComponent(
+      `🎉 GCE Study Group Results (${subjectTitle})!\n${lines}\n👉 Revise with us: https://vercel.app`
+    );
+    window.open(`https://wa.me{text}`, '_blank');
   }
 
   if (!user) return null;
 
-  const selectedEduObj = eduTypes.find((e) => e.id === selectedEdu);
-  const isTechEdu = selectedEduObj?.name?.toLowerCase().includes('tech');
-  const filteredLevels = levels.filter((l) => {
-    if (l.education_type_id !== selectedEdu) return false;
-    if (isTechEdu && l.name.toLowerCase().includes('ordinary')) return false;
-    return l.is_active !== false;
-  });
+  const filteredLevels = levels.filter((l) => l.education_type_id === selectedEdu);
   const filteredDepts = departments.filter((d) => d.level_id === selectedLevel);
   const filteredSubjects = subjects.filter((s) => s.department_id === selectedDept);
   const subjectPapers = papers.filter((p) => p.subject_id === selectedSubject);
-  const sortedLeaderboard = [...players].sort((a, b) => b.score - a.score);
+
   const activePlayer = players[turnIndex];
-  const isMyTurn = phase === 'playing' && activePlayer?.id === user.id && !feedback;
+  const isMyTurn = Boolean(activePlayer && activePlayer.id === user.id && !activePlayer.surrendered);
   const currentQuestion = deck[qIndex];
+  const sortedLeaderboard = [...players].sort((a, b) => b.score - a.score);
   const mins = String(Math.floor(matchSecondsLeft / 60)).padStart(2, '0');
   const secs = String(matchSecondsLeft % 60).padStart(2, '0');
 
@@ -523,49 +567,47 @@ export default function GroupBattlePage() {
         {phase !== 'playing' && (
           <div className="flex items-center justify-between">
             <button
-              onClick={() => {
-                if (channelRef.current) supabase.removeChannel(channelRef.current);
-                router.push('/dashboard');
-              }}
-              className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl"
+              type="button"
+              onClick={() => router.push('/dashboard')}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300 hover:text-white"
             >
               <ArrowLeft className="w-4 h-4" /> Dashboard
             </button>
-            <span className="text-xs font-semibold text-teal-400 bg-teal-950/60 border border-teal-700/40 px-3 py-1 rounded-full">
+            <span className="text-[11px] font-bold text-teal-400">
               Live Rooms: {activeRoomCount}/100
             </span>
           </div>
         )}
 
         {error && (
-          <div className="text-xs text-red-300 bg-red-950/70 border border-red-800 p-3 rounded-xl">
+          <div className="rounded-xl bg-red-950/70 border border-red-700/70 px-4 py-3 text-xs font-semibold text-red-200">
             {error}
           </div>
         )}
                 {phase === 'lobby' && (
           <div className="space-y-4">
             <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
-              <div className="flex items-center gap-2 text-teal-400">
-                <Trophy className="w-5 h-5" />
-                <h1 className="text-lg font-extrabold text-white">5-Player Evening Study Group</h1>
+              <div className="flex items-center gap-2 text-teal-400 font-extrabold text-base">
+                <Trophy className="w-5 h-5" /> 5-Player Evening Study Group
               </div>
-              <p className="text-xs text-slate-400">
-                Gather 5 classmates, shuffle 50 multi-year GCE questions, and revise turn-by-turn for the Champion Cup.
-              </p>
+              <div className="rounded-xl bg-teal-950/40 border border-teal-800/50 p-3 text-xs text-slate-200 space-y-1">
+                <div className="font-extrabold text-teal-300">📌 Study Hall Rules:</div>
+                <p>5 students per hall • 30s per turn • 15s answer &amp; explanation reveal • Any question you miss is automatically saved to <strong>My Mistake Bank</strong> for revision.</p>
+              </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">1. Enter Your Name / Nickname</label>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Your Display Name</label>
                 <input
                   type="text"
                   maxLength={20}
-                  placeholder="e.g. Junior, Clarisse, Boris..."
+                  placeholder="Enter your name or nickname..."
                   value={playerName}
                   onChange={(e) => setPlayerName(e.target.value)}
-                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none"
+                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold text-white focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 rounded-xl bg-slate-900 p-1 border border-slate-800">
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-900 p-1.5 border border-slate-800">
               <button
                 type="button"
                 onClick={() => { setLobbyTab('host'); setError(null); }}
@@ -573,7 +615,7 @@ export default function GroupBattlePage() {
                   lobbyTab === 'host' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                🏠 Host Study Group
+                🎯 Host Study Group
               </button>
               <button
                 type="button"
@@ -585,66 +627,34 @@ export default function GroupBattlePage() {
                 🔑 Join Friend&apos;s Room
               </button>
             </div>
-
-            {lobbyTab === 'host' ? (
+                              {lobbyTab === 'host' ? (
               <form onSubmit={handleCreateRoom} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3.5">
                 <h2 className="text-sm font-extrabold text-white">Pick Subject &amp; Years to Host</h2>
-
-                <select
-                  value={selectedEdu}
-                  onChange={(e) => {
-                    setSelectedEdu(e.target.value);
-                    setSelectedLevel(''); setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
-                  }}
-                  className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                >
+                <select value={selectedEdu} onChange={(e) => { setSelectedEdu(e.target.value); setSelectedLevel(''); setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]); }} className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white">
                   <option value="">🎓 Select Education Type</option>
                   {eduTypes.map((ed) => <option key={ed.id} value={ed.id}>{ed.name}</option>)}
                 </select>
-
                 {selectedEdu && (
-                  <select
-                    value={selectedLevel}
-                    onChange={(e) => {
-                      setSelectedLevel(e.target.value);
-                      setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]);
-                    }}
-                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                  >
+                  <select value={selectedLevel} onChange={(e) => { setSelectedLevel(e.target.value); setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]); }} className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white">
                     <option value="">📊 Select Level</option>
                     {filteredLevels.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                   </select>
                 )}
-
                 {selectedLevel && (
-                  <select
-                    value={selectedDept}
-                    onChange={(e) => {
-                      setSelectedDept(e.target.value);
-                      setSelectedSubject(''); setSelectedPaperIds([]);
-                    }}
-                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                  >
+                  <select value={selectedDept} onChange={(e) => { setSelectedDept(e.target.value); setSelectedSubject(''); setSelectedPaperIds([]); }} className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white">
                     <option value="">🏛️ Select Department</option>
                     {filteredDepts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 )}
-
                 {selectedDept && (
-                  <select
-                    value={selectedSubject}
-                    onChange={(e) => { setSelectedSubject(e.target.value); setSelectedPaperIds([]); }}
-                    className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                  >
+                  <select value={selectedSubject} onChange={(e) => { setSelectedSubject(e.target.value); setSelectedPaperIds([]); }} className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white">
                     <option value="">📚 Select Subject</option>
                     {filteredSubjects.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
                   </select>
                 )}
-                                {selectedSubject && (
+                {selectedSubject && (
                   <div className="space-y-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
-                    <div className="text-xs font-bold text-teal-300">
-                      📅 Tap Years to Mix &amp; Shuffle (Up to 50 Questions):
-                    </div>
+                    <div className="text-xs font-bold text-teal-300">📅 Tap Years to Mix &amp; Shuffle (Up to 50 Questions):</div>
                     {subjectPapers.length === 0 ? (
                       <div className="text-xs text-slate-400">No Paper 1 exams uploaded for this subject yet.</div>
                     ) : (
@@ -652,20 +662,7 @@ export default function GroupBattlePage() {
                         {subjectPapers.map((p) => {
                           const checked = selectedPaperIds.includes(p.id);
                           return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() =>
-                                setSelectedPaperIds((prev) =>
-                                  checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]
-                                )
-                              }
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                                checked
-                                  ? 'bg-teal-600 border-teal-400 text-white'
-                                  : 'bg-slate-800 border-slate-700 text-slate-300'
-                              }`}
-                            >
+                            <button key={p.id} type="button" onClick={() => setSelectedPaperIds((prev) => checked ? prev.filter((id) => id !== p.id) : [...prev, p.id])} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${checked ? 'bg-teal-600 border-teal-400 text-white' : 'bg-slate-800 border-slate-700 text-slate-300'}`}>
                               {checked ? '✓ ' : ''}{p.year}
                             </button>
                           );
@@ -674,38 +671,26 @@ export default function GroupBattlePage() {
                     )}
                   </div>
                 )}
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">Match Timer</label>
-                    <select
-                      value={durationMinutes}
-                      onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                      className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                    >
+                    <select value={durationMinutes} onChange={(e) => setDurationMinutes(Number(e.target.value))} className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white">
                       <option value={10}>10 Minutes</option>
                       <option value={15}>15 Minutes</option>
                       <option value={20}>20 Minutes</option>
+                      <option value={30}>30 Minutes</option>
+                      <option value={40}>40 Minutes</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">Room Visibility</label>
-                    <select
-                      value={isPublicRoom ? 'open' : 'private'}
-                      onChange={(e) => setIsPublicRoom(e.target.value === 'open')}
-                      className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white"
-                    >
+                    <select value={isPublicRoom ? 'open' : 'private'} onChange={(e) => setIsPublicRoom(e.target.value === 'open')} className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white">
                       <option value="open">🌐 Open (Anyone Can Join)</option>
                       <option value="private">🔒 Private (Code Only)</option>
                     </select>
                   </div>
                 </div>
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-50"
-                >
+                <button type="submit" disabled={loading} className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-50">
                   {loading ? 'Creating Room...' : 'Create 5-Player Room & Get Code'}
                 </button>
               </form>
@@ -713,44 +698,19 @@ export default function GroupBattlePage() {
               <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
                 <h2 className="text-sm font-extrabold text-white">Enter Friend&apos;s Room Code</h2>
                 <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="GCE-482"
-                    value={joinCodeInput}
-                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                    className="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold uppercase text-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleJoinRoom(joinCodeInput)}
-                    className="rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
-                  >
-                    Join Room
-                  </button>
+                  <input type="text" placeholder="GCE-482" value={joinCodeInput} onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())} className="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-sm font-bold uppercase text-white focus:outline-none" />
+                  <button type="button" disabled={loading} onClick={() => handleJoinRoom(joinCodeInput)} className="rounded-xl bg-teal-600 hover:bg-teal-500 px-4 py-2.5 text-xs font-extrabold text-white disabled:opacity-50">Join Room</button>
                 </div>
-
                 {openRooms.length > 0 && (
                   <div className="space-y-2 pt-2 border-t border-slate-800">
-                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
-                      Open Study Rooms ({openRooms.length})
-                    </div>
+                    <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">Open Study Rooms ({openRooms.length})</div>
                     {openRooms.map((r) => (
                       <div key={r.room_code} className="flex items-center justify-between gap-2 rounded-xl bg-slate-950 border border-slate-800 p-3">
                         <div>
                           <div className="text-xs font-bold text-white">{r.subject_title}</div>
-                          <div className="text-[11px] text-slate-400">
-                            Host: {r.host_name} • {r.years_label} • {r.player_count}/5 players • {r.duration_minutes}m
-                          </div>
+                          <div className="text-[11px] text-slate-400">Host: {r.host_name} • {r.years_label} • {r.player_count}/5 players • {r.duration_minutes}m</div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => handleJoinRoom(r.room_code)}
-                          className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white"
-                        >
-                          Join
-                        </button>
+                        <button type="button" disabled={loading} onClick={() => handleJoinRoom(r.room_code)} className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white">Join</button>
                       </div>
                     ))}
                   </div>
@@ -759,7 +719,7 @@ export default function GroupBattlePage() {
             )}
           </div>
         )}
-                {phase === 'waiting' && (
+                              {phase === 'waiting' && (
           <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-5">
             <div className="text-center space-y-1">
               <div className="text-xs uppercase tracking-wider text-teal-400 font-bold">Share This Room Code</div>
@@ -835,7 +795,7 @@ export default function GroupBattlePage() {
             {showSurrenderConfirm && (
               <div className="rounded-2xl bg-red-950/90 border border-red-700 p-4 space-y-3">
                 <div className="text-xs font-bold text-white">
-                  Surrender and leave the Evening Study Hall? You cannot rejoin this match.
+                  ⚠️ Stay inside the Study Hall! Leaving, refreshing, or minimizing counts as Surrender and you cannot rejoin this match.
                 </div>
                 <div className="flex gap-2">
                   <button type="button" onClick={handleSurrender} className="flex-1 py-2 rounded-xl bg-red-600 text-xs font-extrabold text-white">
@@ -866,13 +826,14 @@ export default function GroupBattlePage() {
                 <span className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${isMyTurn ? 'bg-teal-600 text-white' : 'bg-slate-800 text-amber-300'}`}>
                   {isMyTurn ? '🔥 YOUR TURN!' : `⏳ ${activePlayer?.name}'s Turn`}
                 </span>
-                <span className="text-xs font-extrabold text-slate-300">{turnSecondsLeft}s</span>
+                <span className="text-xs font-extrabold text-slate-300">
+                  {feedback ? `Next in ${revealSecondsLeft}s` : `${turnSecondsLeft}s`}
+                </span>
               </div>
 
               <p className="text-sm font-semibold leading-relaxed text-white">{currentQuestion.question_text}</p>
 
               <div className="space-y-2">
-                            <div className="space-y-2">
                 {(['A', 'B', 'C', 'D'] as const).map((letter) => {
                   const text = currentQuestion[`option_${letter.toLowerCase()}`];
                   if (!text) return null;
@@ -882,14 +843,14 @@ export default function GroupBattlePage() {
                     ? 'bg-emerald-950/90 border-emerald-400 text-emerald-100'
                     : isWrongChosen
                     ? 'bg-red-950/90 border-red-400 text-red-100'
-                    : isMyTurn
+                    : isMyTurn && !feedback
                     ? 'bg-slate-800 hover:bg-teal-900/50 border-slate-700 hover:border-teal-400 text-white'
                     : 'bg-slate-950 border-slate-800 text-slate-400 opacity-75';
                   return (
                     <button
                       key={letter}
                       type="button"
-                      disabled={!isMyTurn}
+                      disabled={!isMyTurn || Boolean(feedback)}
                       onClick={() => submitAnswer(letter)}
                       className={`w-full text-left rounded-xl p-3 border text-xs font-medium transition ${btnStyle}`}
                     >
@@ -900,15 +861,17 @@ export default function GroupBattlePage() {
                 })}
               </div>
 
-
               {feedback && (
                 <div className={`rounded-xl p-3 border text-xs space-y-1 ${feedback.isCorrect ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200' : 'bg-red-950/80 border-red-500 text-red-200'}`}>
-                  <div className="flex items-center gap-1.5 font-extrabold">
-                    {feedback.isCorrect ? (
-                      <><CheckCircle2 className="w-4 h-4 text-emerald-400" /> {feedback.playerName} got +10 pts!</>
-                    ) : (
-                      <><XCircle className="w-4 h-4 text-red-400" /> {feedback.playerName} chose {feedback.selectedOption} (Answer: {feedback.correctOption})</>
-                    )}
+                  <div className="flex items-center justify-between gap-2 font-extrabold">
+                    <div className="flex items-center gap-1.5">
+                      {feedback.isCorrect ? (
+                        <><CheckCircle2 className="w-4 h-4 text-emerald-400" /> {feedback.playerName} got +10 pts!</>
+                      ) : (
+                        <><XCircle className="w-4 h-4 text-red-400" /> {feedback.playerName} chose {feedback.selectedOption} (Answer: {feedback.correctOption})</>
+                      )}
+                    </div>
+                    <span className="text-[11px] opacity-80">{revealSecondsLeft}s</span>
                   </div>
                   {feedback.explanation && <p className="text-slate-200">{feedback.explanation}</p>}
                 </div>
@@ -960,4 +923,4 @@ export default function GroupBattlePage() {
       </main>
     </AntiPiracyWrapper>
   );
-                        }
+                      }
