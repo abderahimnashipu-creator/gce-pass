@@ -5,7 +5,9 @@ import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { saveMistakes } from '@/lib/mistakeBank';
 import SubscriptionGuard from '@/components/SubscriptionGuard';
+import AntiPiracyWrapper from '@/components/AntiPiracyWrapper';
 import MathText from '@/components/MathText';
+
 import {
   Users,
   Share2,
@@ -1100,17 +1102,30 @@ function TeacherAndAssignmentPortal() {
             )}
           </div>
         )}
-      </div>
+            </div>
     </div>
   );
 }
 
 export default function TeacherPage() {
+  let phoneNumber = '';
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('gce_user');
+      if (raw) {
+        phoneNumber = JSON.parse(raw)?.phone_number || '';
+      }
+    } catch {}
+  }
+
   return (
     <SubscriptionGuard>
-      <Suspense fallback={<div className="min-h-screen bg-slate-950 text-white p-6">Loading...</div>}>
-        <TeacherAndAssignmentPortal />
-      </Suspense>
+      <AntiPiracyWrapper phoneNumber={phoneNumber}>
+        <Suspense fallback={<div className="min-h-screen bg-slate-950 text-white p-6">Loading...</div>}>
+          <TeacherAndAssignmentPortal />
+        </Suspense>
+      </AntiPiracyWrapper>
     </SubscriptionGuard>
   );
-                }
+}
+
