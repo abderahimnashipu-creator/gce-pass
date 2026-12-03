@@ -550,21 +550,22 @@ export default function GroupBattlePage() {
     }, 1000);
     return () => clearInterval(timer);
   }, [phase, endBattle, submitAnswer]);
-      function shareWhatsAppInvite() {
-    const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
+        function shareWhatsAppInvite() {
+    const siteUrl = typeof window !== 'undefined' ? window.location.origin : 'https://vercel.app';
     const text = encodeURIComponent(
-      `🏆 Join my GCE Study Group on GCE PASS!\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👉 Open: ${siteUrl}`
+      `🏆 Join my GCE Study Group on GCE Pass Cameroon!\n\n📚 Subject: ${subjectTitle} (${yearsLabel})\n🔑 Room Code: ${roomCode}\n👥 Need 5 players (${players.length}/5 joined)\n\nOpen Study Group here:\n${siteUrl}/group-battle`
     );
     window.location.href = `whatsapp://send?text=${text}`;
   }
 
   function shareWhatsAppPodium(ranked: Player[]) {
-    const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    const siteUrl = typeof window !== 'undefined' ? window.location.origin : 'https://vercel.app';
+    const champion = ranked[0]?.name || 'Champion';
     const lines = ranked
       .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}: ${p.score} pts`)
       .join('\n');
     const text = encodeURIComponent(
-      `🎉 GCE Study Group Results (${subjectTitle})!\n${lines}\n👉 Revise with us: ${siteUrl}`
+      `🏆 GCE Study Group Results — ${subjectTitle}!\n\nChampion: ${champion} 👑\n\n${lines}\n\nJoin next session on GCE Pass:\n${siteUrl}/group-battle`
     );
     window.location.href = `whatsapp://send?text=${text}`;
   }
