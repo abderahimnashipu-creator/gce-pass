@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import MathText from './MathText';
 import { Clock, CheckCircle, XCircle, RotateCcw, Award, Share2 } from 'lucide-react';
 import { saveMistakes } from '@/lib/mistakeBank';
+import { recordTimedExamResult } from '@/lib/masteryTracker';
 
 export interface QuestionItem {
   id: string;
@@ -22,6 +23,7 @@ function getGceGradeInfo(pct: number) {
   if (pct >= 75) {
     return {
       grade: 'Grade A',
+      letter: 'A',
       label: 'Distinction Pace!',
       badgeStyle: 'bg-emerald-500/20 text-emerald-300 border-emerald-400',
       bannerStyle: 'bg-emerald-950/80 border-emerald-500',
@@ -30,6 +32,7 @@ function getGceGradeInfo(pct: number) {
   if (pct >= 65) {
     return {
       grade: 'Grade B',
+      letter: 'B',
       label: 'Strong Pass Pace!',
       badgeStyle: 'bg-green-500/20 text-green-300 border-green-400',
       bannerStyle: 'bg-green-950/80 border-green-500',
@@ -38,6 +41,7 @@ function getGceGradeInfo(pct: number) {
   if (pct >= 50) {
     return {
       grade: 'Grade C',
+      letter: 'C',
       label: 'Credit Pass Pace!',
       badgeStyle: 'bg-teal-500/20 text-teal-300 border-teal-400',
       bannerStyle: 'bg-teal-950/80 border-teal-500',
@@ -46,6 +50,7 @@ function getGceGradeInfo(pct: number) {
   if (pct >= 40) {
     return {
       grade: 'Grade D',
+      letter: 'D',
       label: 'Pass — Keep Pushing!',
       badgeStyle: 'bg-amber-500/20 text-amber-300 border-amber-400',
       bannerStyle: 'bg-amber-950/70 border-amber-500',
@@ -54,6 +59,7 @@ function getGceGradeInfo(pct: number) {
   if (pct >= 35) {
     return {
       grade: 'Grade E',
+      letter: 'E',
       label: 'Borderline — Review Weak Topics!',
       badgeStyle: 'bg-orange-500/20 text-orange-300 border-orange-400',
       bannerStyle: 'bg-orange-950/70 border-orange-500',
@@ -62,6 +68,7 @@ function getGceGradeInfo(pct: number) {
   if (pct >= 30) {
     return {
       grade: 'Grade F',
+      letter: 'F',
       label: 'Weak Fail — Practice & Retry!',
       badgeStyle: 'bg-rose-500/20 text-rose-300 border-rose-400',
       bannerStyle: 'bg-rose-950/70 border-rose-500',
@@ -69,6 +76,7 @@ function getGceGradeInfo(pct: number) {
   }
   return {
     grade: 'Grade U',
+    letter: 'U',
     label: 'Unclassified — Study & Retry!',
     badgeStyle: 'bg-red-500/20 text-red-300 border-red-400',
     bannerStyle: 'bg-red-950/70 border-red-500',
@@ -78,10 +86,14 @@ export default function Paper1Simulator({
   questions,
   durationMinutes = 90,
   subjectName = 'General Practice',
+  isMixedYears = false,
+  onExamCompleted,
 }: {
   questions: QuestionItem[];
   durationMinutes?: number;
   subjectName?: string;
+  isMixedYears?: boolean;
+  onExamCompleted?: () => void;
 }) {
   const [mode, setMode] = useState<'practice' | 'exam'>('practice');
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -112,6 +124,20 @@ export default function Paper1Simulator({
       .filter((q) => answers[q.id]?.toUpperCase() !== q.static_correct_answer.toUpperCase())
       .map(toMistakeItem);
     if (missed.length > 0) saveMistakes(missed);
+
+    if (mode === 'exam' && questions.length > 0) {
+      const correctCount = questions.reduce(
+        (acc, q) =>
+          answers[q.id]?.toUpperCase() === q.static_correct_answer.toUpperCase()
+            ? acc + 1
+            : acc,
+        0
+      );
+      const pct = Math.round((correctCount / questions.length) * 100);
+      const { letter } = getGceGradeInfo(pct);
+      recordTimedExamResult(subjectName, letter, isMixedYears);
+      if (onExamCompleted) onExamCompleted();
+    }
   }
 
   useEffect(() => {
@@ -123,8 +149,7 @@ export default function Paper1Simulator({
     const timer = setInterval(() => setSecondsLeft((s) => s - 1), 1000);
     return () => clearInterval(timer);
   }, [mode, submitted, secondsLeft]);
-
-  function handleSelect(qId: string, opt: string) {
+          function handleSelect(qId: string, opt: string) {
     if (mode === 'exam' && submitted) return;
     if (mode === 'practice' && answers[qId]) return;
     setAnswers((prev) => ({ ...prev, [qId]: opt }));
@@ -155,7 +180,8 @@ export default function Paper1Simulator({
   const percentage =
     questions.length > 0 ? Math.round((score / questions.length) * 100) : 0;
   const gceInfo = getGceGradeInfo(percentage);
-    async function shareOnWhatsApp() {
+
+  async function shareOnWhatsApp() {
     const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
     const text = `🏆 I just scored ${score}/${questions.length} (${percentage}% - ${gceInfo.grade}: ${gceInfo.label}) on Cameroon GCE Paper 1 using GCE Pass!\n\nCan you beat my score? Try now:\n${siteUrl}`;
     if (typeof navigator !== 'undefined' && navigator.share) {
@@ -174,7 +200,6 @@ export default function Paper1Simulator({
 
   return (
     <div className="space-y-6">
-      {/* Mode Switcher & Timer Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 border border-slate-800 p-4">
         <div className="flex gap-2">
           <button
@@ -215,9 +240,7 @@ export default function Paper1Simulator({
           <RotateCcw className="w-3.5 h-3.5" /> Reset
         </button>
       </div>
-
-      {/* Exam Score & GCE Grade Banner */}
-      {mode === 'exam' && submitted && (
+            {mode === 'exam' && submitted && (
         <div
           className={`rounded-2xl border p-5 text-center space-y-3 ${gceInfo.bannerStyle}`}
         >
@@ -254,7 +277,7 @@ export default function Paper1Simulator({
           </p>
         </div>
       )}
-                                {/* Question List */}
+
       <div className="space-y-5">
         {questions.map((q) => {
           const picked = answers[q.id];
@@ -361,4 +384,4 @@ export default function Paper1Simulator({
       )}
     </div>
   );
-}
+              }
