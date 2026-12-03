@@ -309,7 +309,26 @@ export default function GroupBattlePage() {
         setTurnSecondsLeft(30);
       }
     });
+    ch.on('presence', { event: 'leave' }, ({ key }) => {
+      const s = stateRef.current;
+      if (s.phase !== 'playing' || !key) return;
+      const leavingIdx = s.players.findIndex((p) => p.id === key && !p.surrendered);
+      if (leavingIdx === -1) return;
 
+      const updated = s.players.map((p, idx) =>
+        idx === leavingIdx ? { ...p, surrendered: true } : p
+      );
+      setPlayers(updated);
+
+      const activeLeft = updated.filter((p) => !p.surrendered);
+      if (activeLeft.length <= 1) {
+        endBattle(updated);
+      } else if (leavingIdx === s.turnIndex) {
+        setTurnIndex(getNextActiveTurn(s.turnIndex, updated));
+        setTurnSecondsLeft(30);
+      }
+    });
+      
     ch.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         await ch.track({ id: myId, name: myName, joinedAt: Date.now() });
