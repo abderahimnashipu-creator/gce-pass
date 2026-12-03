@@ -50,7 +50,6 @@ function formatDeptLabel(name: string) {
   if (n.includes('art') || n.includes('law')) return `⚖️ ${name}`;
   return `🏛️ ${name}`;
 }
-
 export default function PaperSelector({
   onSelectPaper,
 }: {
@@ -69,7 +68,8 @@ export default function PaperSelector({
   const [subjectId, setSubjectId] = useState('');
   const [year, setYear] = useState('');
   const [paperId, setPaperId] = useState('');
-    useEffect(() => {
+
+  useEffect(() => {
     setIsOffline(!navigator.onLine);
     const goOffline = () => setIsOffline(true);
     const goOnline = () => setIsOffline(false);
@@ -98,12 +98,10 @@ export default function PaperSelector({
       const selectedEdu = eduTypes.find((e) => e.id === eduId);
       const isTech = selectedEdu?.name?.toLowerCase().includes('tech');
       const filtered = isTech
-        ? list.filter((l) => !l.name.toLowerCase().includes('ordinary'))
-        : list;
+        ? list.filter((l) => l.name.toLowerCase().includes('inter'))
+        : list.filter((l) => l.name.toLowerCase().includes('ordinary') || l.name.toLowerCase().includes('o-level'));
       setLevels(filtered);
-      const preferred = filtered.find((l) =>
-        l.is_active && (isTech ? l.name.toLowerCase().includes('inter') : l.name.toLowerCase().includes('ordinary'))
-      );
+      const preferred = filtered.find((l) => l.is_active) || filtered[0];
       if (preferred) setLevelId(preferred.id);
     };
     const cached = readCache(key);
@@ -112,8 +110,7 @@ export default function PaperSelector({
       if (!error && data) { writeCache(key, data); applyAutoLevel(data); }
     });
   }, [eduId, eduTypes]);
-
-  useEffect(() => {
+    useEffect(() => {
     if (!levelId) return;
     setDeptId(''); setSubjectId(''); setYear(''); setPaperId('');
     const key = `gce_cache_depts_${levelId}`;
@@ -179,27 +176,27 @@ export default function PaperSelector({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <select value={eduId} onChange={(e) => setEduId(e.target.value)} className={getSelectStyle(!eduId, !!eduId)}>
-          <option value="">🎓 1. Education Type</option>
+          <option value="">🎓 Education Type</option>
           {eduTypes.map((e) => <option key={e.id} value={e.id}>{formatEduLabel(e.name)}</option>)}
         </select>
 
         <select value={levelId} onChange={(e) => setLevelId(e.target.value)} disabled={!eduId} className={getSelectStyle(!!eduId && !levelId, !!levelId)}>
-          <option value="">📊 2. Level</option>
+          <option value="">📊 Level</option>
           {levels.map((l) => <option key={l.id} value={l.id} disabled={!l.is_active}>{formatLevelLabel(l.name, l.is_active)}</option>)}
         </select>
 
         <select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={!levelId} className={getSelectStyle(!!levelId && !deptId, !!deptId)}>
-          <option value="">🏛️ 3. Department</option>
+          <option value="">🏛️ Department</option>
           {departments.map((d) => <option key={d.id} value={d.id}>{formatDeptLabel(d.name)}</option>)}
         </select>
 
         <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} disabled={!deptId} className={getSelectStyle(!!deptId && !subjectId, !!subjectId)}>
-          <option value="">📚 4. Subject</option>
+          <option value="">📚 Subject</option>
           {subjects.map((s) => <option key={s.id} value={s.id}>{s.code ? `${s.code} - ` : ''}{s.name}</option>)}
         </select>
 
         <select value={year} onChange={(e) => { setYear(e.target.value); setPaperId(''); }} disabled={!subjectId} className={getSelectStyle(!!subjectId && !year, !!year)}>
-          <option value="">📅 5. Year</option>
+          <option value="">📅 Year</option>
           {years.map((yr) => <option key={yr} value={yr}>{yr}</option>)}
         </select>
 
@@ -215,10 +212,10 @@ export default function PaperSelector({
           disabled={!year}
           className={getSelectStyle(!!year && !paperId, !!paperId)}
         >
-          <option value="">📝 6. Paper (1, 2 or 3)</option>
+          <option value="">📝 Paper (1, 2 or 3)</option>
           {yearPapers.map((p) => <option key={p.id} value={p.id}>Paper {p.paper_number}</option>)}
         </select>
       </div>
     </section>
   );
-}
+                                                                                                                                            }
