@@ -15,9 +15,9 @@ function getRateLimitKey(req: Request, phone: string): string {
 function checkRateLimit(key: string): { blocked: boolean; minsLeft: number } {
   const now = Date.now();
   if (loginAttempts.size > 500) {
-    for (const [k, v] of loginAttempts.entries()) {
+    loginAttempts.forEach((v, k) => {
       if (now > v.resetAt) loginAttempts.delete(k);
-    }
+    });
   }
   const entry = loginAttempts.get(key);
   if (!entry) return { blocked: false, minsLeft: 0 };
@@ -49,6 +49,7 @@ function normalizeCameroonPhone(raw: string): string | null {
   if (digits.length === 12 && digits.startsWith('2376')) return digits;
   return null;
 }
+
 export async function POST(req: Request) {
   try {
     const { phone, pin, deviceId } = await req.json();
