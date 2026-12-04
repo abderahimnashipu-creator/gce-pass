@@ -57,7 +57,7 @@ export async function POST(req: Request) {
     const normalizedPhone = normalizeCameroonPhone(phone || '');
     if (!normalizedPhone || !pin) {
       return NextResponse.json(
-        { error: 'Phone number and PIN are required.' },
+        { error: 'Phone number and password are required.' },
         { status: 400 }
       );
     }
@@ -66,7 +66,7 @@ export async function POST(req: Request) {
     const { blocked, minsLeft } = checkRateLimit(rateKey);
     if (blocked) {
       return NextResponse.json(
-        { error: `Too many wrong PIN attempts. Try again in ${minsLeft} min.` },
+        { error: `Too many wrong password attempts. Try again in ${minsLeft} min.` },
         { status: 429 }
       );
     }
@@ -90,8 +90,8 @@ export async function POST(req: Request) {
       const left = recordFailedAttempt(rateKey);
       const msg =
         left > 0
-          ? `Incorrect PIN. ${left} attempt${left === 1 ? '' : 's'} left.`
-          : 'Too many wrong PIN attempts. Locked for 10 minutes.';
+          ? `Incorrect password. ${left} attempt${left === 1 ? '' : 's'} left.`
+          : 'Too many wrong password attempts. Locked for 10 minutes.';
       return NextResponse.json({ error: msg }, { status: left > 0 ? 401 : 429 });
     }
 
