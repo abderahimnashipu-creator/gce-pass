@@ -18,24 +18,9 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
 
-    const savedInstalled = localStorage.getItem('gce_pwa_installed') === '1';
-
-    if (standalone || savedInstalled) {
-      localStorage.setItem('gce_pwa_installed', '1');
+    if (standalone) {
       setIsInstalled(true);
       return;
-    }
-
-    if ('getInstalledRelatedApps' in navigator) {
-      (navigator as Navigator & { getInstalledRelatedApps?: () => Promise<unknown[]> })
-        .getInstalledRelatedApps?.()
-        .then((apps) => {
-          if (apps && apps.length > 0) {
-            localStorage.setItem('gce_pwa_installed', '1');
-            setIsInstalled(true);
-          }
-        })
-        .catch(() => {});
     }
 
     const ua = window.navigator.userAgent.toLowerCase();
@@ -51,6 +36,15 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
 
     setIsIOS(/iphone|ipad|ipod/.test(ua));
     setIsInstalled(false);
+
+    if ('getInstalledRelatedApps' in navigator) {
+      (navigator as Navigator & { getInstalledRelatedApps?: () => Promise<unknown[]> })
+        .getInstalledRelatedApps?.()
+        .then((apps) => {
+          setIsInstalled(Boolean(apps && apps.length > 0));
+        })
+        .catch(() => {});
+    }
         let autoPrompted = false;
     const triggerPrompt = async (promptEvent: BeforeInstallPromptEvent) => {
       if (autoPrompted) return;
@@ -59,7 +53,6 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
         await promptEvent.prompt();
         const { outcome } = await promptEvent.userChoice;
         if (outcome === 'accepted') {
-          localStorage.setItem('gce_pwa_installed', '1');
           setIsInstalled(true);
           setDeferredPrompt(null);
         }
@@ -81,7 +74,6 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
     };
 
     const handleAppInstalled = () => {
-      localStorage.setItem('gce_pwa_installed', '1');
       setIsInstalled(true);
       setDeferredPrompt(null);
       setShowHelp(false);
@@ -102,7 +94,6 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
       await deferredPrompt.prompt();
       const { outcome } = await deferredPrompt.userChoice;
       if (outcome === 'accepted') {
-        localStorage.setItem('gce_pwa_installed', '1');
         setIsInstalled(true);
         setDeferredPrompt(null);
       }
@@ -147,4 +138,4 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
       )}
     </>
   );
-            }
+}
