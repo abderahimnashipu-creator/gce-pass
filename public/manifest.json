@@ -23,7 +23,7 @@
   "related_applications": [
     {
       "platform": "webapp",
-      "url": "https://vercel.app"
+      "url": "https://gce-pass.vercel.app/manifest.json"
     }
   ]
 }
