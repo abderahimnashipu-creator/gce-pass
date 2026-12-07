@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import Script from 'next/script';
+import GlobalPresenceTracker from '@/components/GlobalPresenceTracker';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -29,6 +30,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="bg-slate-950 text-slate-100 min-h-screen antialiased">
+        <GlobalPresenceTracker />
         {children}
         <Script id="register-sw" strategy="afterInteractive">
           {`
