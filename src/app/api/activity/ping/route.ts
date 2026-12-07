@@ -19,8 +19,8 @@ export async function POST(req: Request) {
 
     const { data: user } = await supabaseAdmin
       .from('users')
-      .select('phone')
-      .eq('phone', phone)
+      .select('phone_number')
+      .eq('phone_number', phone)
       .maybeSingle();
 
     if (!user) {
