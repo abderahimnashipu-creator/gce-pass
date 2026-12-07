@@ -78,7 +78,7 @@ export default function AdminStatsPage() {
 
   async function handleBroadcastInvite(e: React.FormEvent) {
     e.preventDefault();
-    if (!lobbyChannelRef.current || !inviteTitle.trim()) return;
+    if (onlineStudents.length === 0 || !lobbyChannelRef.current || !inviteTitle.trim()) return;
     await lobbyChannelRef.current.send({
       type: 'broadcast',
       event: 'study_invite',
@@ -99,7 +99,7 @@ export default function AdminStatsPage() {
     return acc;
   }, {});
   const availableDepts = Object.keys(deptCounts);
-    return (
+                                       return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">
       <div className="flex items-center justify-between">
         <button onClick={() => router.push('/admin/upload')} className="flex items-center gap-1.5 text-xs text-slate-400">
@@ -148,7 +148,8 @@ export default function AdminStatsPage() {
               <select
                 value={targetDept}
                 onChange={(e) => setTargetDept(e.target.value)}
-                className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white"
+                disabled={onlineStudents.length === 0}
+                className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white disabled:opacity-50"
               >
                 <option value="ALL">All Departments ({onlineStudents.length})</option>
                 {availableDepts.map((d) => (
@@ -161,14 +162,20 @@ export default function AdminStatsPage() {
                 onChange={(e) => setInviteRoomCode(e.target.value)}
                 placeholder="Room Code (optional)"
                 maxLength={10}
-                className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white"
+                disabled={onlineStudents.length === 0}
+                className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white disabled:opacity-50"
               />
               <button
                 type="submit"
-                className="flex items-center justify-center gap-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 px-3 py-2 text-xs font-extrabold text-slate-950"
+                disabled={onlineStudents.length === 0}
+                className="flex items-center justify-center gap-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed px-3 py-2 text-xs font-extrabold text-slate-950"
               >
                 <Send className="w-3.5 h-3.5" />
-                {broadcastSent ? 'Banner Sent!' : 'Notify Students'}
+                {onlineStudents.length === 0
+                  ? 'No Students Online'
+                  : broadcastSent
+                  ? 'Banner Sent!'
+                  : 'Notify Students'}
               </button>
             </div>
             <input
@@ -176,12 +183,12 @@ export default function AdminStatsPage() {
               value={inviteTitle}
               onChange={(e) => setInviteTitle(e.target.value)}
               placeholder="Invite message..."
-              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white"
+              disabled={onlineStudents.length === 0}
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white disabled:opacity-50"
             />
           </form>
         </div>
-
-        {stats && (
+                {stats && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-xl bg-indigo-950/30 border border-indigo-500/30 p-3">
@@ -193,7 +200,8 @@ export default function AdminStatsPage() {
                 <p className="text-lg font-extrabold text-white mt-0.5">{stats.peakMoment || 'No data yet'}</p>
               </div>
             </div>
-                        <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/30 p-3.5 space-y-2.5">
+
+            <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/30 p-3.5 space-y-2.5">
               <div className="flex items-baseline justify-between">
                 <div>
                   <p className="text-[11px] text-slate-400">All-Time Revenue</p>
