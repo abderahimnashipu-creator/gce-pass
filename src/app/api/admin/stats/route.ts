@@ -40,7 +40,7 @@ export async function POST(req: Request) {
 
     const [usersRes, paymentsRes, classesRes, liveGroupsRes, groups24hRes, groups7dRes, activityRes] =
       await Promise.allSettled([
-        supabaseAdmin.from('users').select('id, phone_number, full_name, role, created_at, subscription_expires_at'),
+        supabaseAdmin.from('users').select('id, phone_number, role, created_at, subscription_expires_at'),
         supabaseAdmin.from('payments').select('user_id, amount, status, created_at'),
         supabaseAdmin.from('class_sessions').select('*', { count: 'exact', head: true }).gt('expires_at', now),
         supabaseAdmin.from('active_battles').select('room_code', { count: 'exact', head: true }).gt('expires_at', now),
@@ -116,7 +116,7 @@ export async function POST(req: Request) {
       if (!isExpired && mins <= 10 && ph) {
         lowActivityStudents.push({
           phone: ph,
-          name: u.full_name?.trim() || `Student ••${ph.slice(-4)}`,
+          name: `Student ••${ph.slice(-4)}`,
           minutes: mins,
           department: deptByPhone[ph] || 'General',
         });
@@ -151,5 +151,5 @@ export async function POST(req: Request) {
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || 'Failed to load stats' }, { status: 500 });
   }
-      }
-          
+        }
+      
