@@ -51,7 +51,7 @@ export default function StudentDashboard() {
 
     supabase
       .from('users')
-      .select('id, phone_number, full_name, role, subscription_plan, subscription_expires_at')
+      .select('id, phone_number, role, subscription_plan, subscription_expires_at')
       .eq('id', parsed.id)
       .single()
       .then(({ data }) => {
@@ -65,12 +65,19 @@ export default function StudentDashboard() {
 
   useEffect(() => {
     if (!user?.phone_number) return;
+    const isAdmin = user.role === 'admin';
     const getDept = () => {
       try { return localStorage.getItem('gce_last_department') || 'General'; } catch { return 'General'; }
     };
     const sendPing = () => {
+      if (isAdmin) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        const lastPing = Number(localStorage.getItem('gce_last_ping_at') || 0);
+        if (Date.now() - lastPing < 4 * 60 * 1000) return;
+        localStorage.setItem('gce_last_ping_at', String(Date.now()));
+      } catch {}
       fetch('/api/activity/ping', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -81,7 +88,7 @@ export default function StudentDashboard() {
     sendPing();
     const interval = setInterval(sendPing, 5 * 60 * 1000);
 
-    const displayName = user.full_name?.trim() || `Student ••${String(user.phone_number).slice(-4)}`;
+    const displayName = `Student ••${String(user.phone_number).slice(-4)}`;
     const channel = supabase.channel('gce_live_lobby', {
       config: { presence: { key: String(user.phone_number) } },
     });
@@ -99,7 +106,7 @@ export default function StudentDashboard() {
         }
       })
       .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
+        if (status === 'SUBSCRIBED' && !isAdmin) {
           await channel.track({
             phone: String(user.phone_number),
             name: displayName,
@@ -113,9 +120,8 @@ export default function StudentDashboard() {
       clearInterval(interval);
       supabase.removeChannel(channel);
     };
-  }, [user?.phone_number, user?.full_name]);
-
-  async function handleSelectPaper(paperMeta: any) {
+  }, [user?.phone_number, user?.role]);
+      async function handleSelectPaper(paperMeta: any) {
     if (!user) return;
     if (user.role !== 'admin' && !isSubscriptionActive(user.subscription_expires_at)) {
       setExpired(true);
@@ -152,8 +158,9 @@ export default function StudentDashboard() {
     } finally {
       setLoading(false);
     }
-    }
-      if (!user) return null;
+  }
+
+  if (!user) return null;
 
   return (
     <AntiPiracyWrapper phoneNumber={user.phone_number}>
@@ -193,8 +200,7 @@ export default function StudentDashboard() {
             </div>
           </div>
         )}
-
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 border border-slate-800 p-4">
+          <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 border border-slate-800 p-4">
           <div>
             <h1 className="font-extrabold text-base text-white">GCE Pass Cameroon</h1>
             <p className="text-[11px] text-slate-400">
@@ -276,5 +282,4 @@ export default function StudentDashboard() {
       </div>
     </AntiPiracyWrapper>
   );
-      }
-              
+}
