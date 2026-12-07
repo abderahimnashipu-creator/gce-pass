@@ -110,7 +110,7 @@ export default function PaperSelector({
       if (!error && data) { writeCache(key, data); applyAutoLevel(data); }
     });
   }, [eduId, eduTypes]);
-    useEffect(() => {
+      useEffect(() => {
     if (!levelId) return;
     setDeptId(''); setSubjectId(''); setYear(''); setPaperId('');
     const key = `gce_cache_depts_${levelId}`;
@@ -185,7 +185,21 @@ export default function PaperSelector({
           {levels.map((l) => <option key={l.id} value={l.id} disabled={!l.is_active}>{formatLevelLabel(l.name, l.is_active)}</option>)}
         </select>
 
-        <select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={!levelId} className={getSelectStyle(!!levelId && !deptId, !!deptId)}>
+        <select
+          value={deptId}
+          onChange={(e) => {
+            const val = e.target.value;
+            setDeptId(val);
+            const selectedDept = departments.find((d) => d.id === val);
+            if (selectedDept?.name) {
+              try {
+                localStorage.setItem('gce_last_department', selectedDept.name);
+              } catch {}
+            }
+          }}
+          disabled={!levelId}
+          className={getSelectStyle(!!levelId && !deptId, !!deptId)}
+        >
           <option value="">🏛️ Department</option>
           {departments.map((d) => <option key={d.id} value={d.id}>{formatDeptLabel(d.name)}</option>)}
         </select>
@@ -218,4 +232,5 @@ export default function PaperSelector({
       </div>
     </section>
   );
-                                                                                                                                            }
+                                      }
+                              
