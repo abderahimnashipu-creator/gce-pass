@@ -11,7 +11,7 @@ import PaperSelector from '@/components/PaperSelector';
 import Paper1Simulator, { QuestionItem } from '@/components/Paper1Simulator';
 import StructuredPaperViewer from '@/components/StructuredPaperViewer';
 import InstallAppButton from '@/components/InstallAppButton';
-import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar, Trophy, Shuffle } from 'lucide-react';
+import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar, Trophy, Shuffle, X } from 'lucide-react';
 
 export default function StudentDashboard() {
   const router = useRouter();
@@ -23,6 +23,7 @@ export default function StudentDashboard() {
   const [loading, setLoading] = useState(false);
   const [offline, setOffline] = useState(false);
   const [mistakeCount, setMistakeCount] = useState(0);
+  const [liveInvite, setLiveInvite] = useState<{ title: string; department: string; roomCode?: string } | null>(null);
 
   const practicalDays = Math.max(0, Math.ceil((new Date('2027-05-04T07:30:00+01:00').getTime() - Date.now()) / 86400000));
   const writtenDays = Math.max(0, Math.ceil((new Date('2027-06-01T07:30:00+01:00').getTime() - Date.now()) / 86400000));
@@ -50,7 +51,7 @@ export default function StudentDashboard() {
 
     supabase
       .from('users')
-      .select('id, phone_number, role, subscription_plan, subscription_expires_at')
+      .select('id, phone_number, full_name, role, subscription_plan, subscription_expires_at')
       .eq('id', parsed.id)
       .single()
       .then(({ data }) => {
@@ -61,6 +62,58 @@ export default function StudentDashboard() {
         }
       });
   }, [router]);
+
+  useEffect(() => {
+    if (!user?.phone_number) return;
+    const getDept = () => {
+      try { return localStorage.getItem('gce_last_department') || 'General'; } catch { return 'General'; }
+    };
+    const sendPing = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      fetch('/api/activity/ping', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: user.phone_number, department: getDept() }),
+      }).catch(() => {});
+    };
+
+    sendPing();
+    const interval = setInterval(sendPing, 5 * 60 * 1000);
+
+    const displayName = user.full_name?.trim() || `Student ••${String(user.phone_number).slice(-4)}`;
+    const channel = supabase.channel('gce_live_lobby', {
+      config: { presence: { key: String(user.phone_number) } },
+    });
+
+    channel
+      .on('broadcast', { event: 'study_invite' }, ({ payload }) => {
+        const targetDept = (payload?.department || 'ALL').toLowerCase();
+        const myDept = getDept().toLowerCase();
+        if (targetDept === 'all' || myDept.includes(targetDept) || targetDept.includes(myDept)) {
+          setLiveInvite({
+            title: payload?.title || 'Live Guided Study Group starting now!',
+            department: payload?.department || 'All Departments',
+            roomCode: payload?.roomCode || '',
+          });
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await channel.track({
+            phone: String(user.phone_number),
+            name: displayName,
+            department: getDept(),
+            online_at: new Date().toISOString(),
+          });
+        }
+      });
+
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [user?.phone_number, user?.full_name]);
 
   async function handleSelectPaper(paperMeta: any) {
     if (!user) return;
@@ -99,8 +152,8 @@ export default function StudentDashboard() {
     } finally {
       setLoading(false);
     }
-  }
-    if (!user) return null;
+    }
+      if (!user) return null;
 
   return (
     <AntiPiracyWrapper phoneNumber={user.phone_number}>
@@ -113,6 +166,34 @@ export default function StudentDashboard() {
       )}
 
       <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+        {liveInvite && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-teal-950 border border-teal-500/60 p-3.5 shadow-lg">
+            <div className="space-y-0.5">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-teal-300">
+                🏆 Live Study Group • {liveInvite.department}
+              </div>
+              <p className="text-xs font-semibold text-white">{liveInvite.title}</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => router.push('/group-battle')}
+                className="rounded-xl bg-teal-500 hover:bg-teal-400 px-3 py-1.5 text-xs font-extrabold text-slate-950"
+              >
+                Join{liveInvite.roomCode ? ` (${liveInvite.roomCode})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveInvite(null)}
+                className="p-1.5 rounded-lg bg-slate-900/80 text-slate-400 hover:text-white"
+                aria-label="Dismiss invite"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 border border-slate-800 p-4">
           <div>
             <h1 className="font-extrabold text-base text-white">GCE Pass Cameroon</h1>
@@ -132,7 +213,7 @@ export default function StudentDashboard() {
             <button onClick={() => router.push('/teacher')} className="flex items-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-bold text-white">
               <Users className="w-3.5 h-3.5" /> Class Portal
             </button>
-                        <button onClick={() => router.push('/timetable')} className="flex items-center gap-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-bold text-white">
+            <button onClick={() => router.push('/timetable')} className="flex items-center gap-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-bold text-white">
               <Calendar className="w-3.5 h-3.5" /> Timetable
             </button>
             <button onClick={() => router.push('/mixed-practice')} className="flex items-center gap-1 rounded-xl bg-purple-600 hover:bg-purple-500 px-3 py-1.5 text-xs font-bold text-white">
@@ -195,5 +276,5 @@ export default function StudentDashboard() {
       </div>
     </AntiPiracyWrapper>
   );
-                              }
-      
+      }
+              
