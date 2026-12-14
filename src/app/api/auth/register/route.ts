@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { getServiceSupabase } from '@/lib/supabase';
 
+const TRIAL_DAYS = 14;
+
 function normalizeCameroonPhone(raw: string): string | null {
   const digits = raw.replace(/\D/g, '');
   if (digits.length === 9 && digits.startsWith('6')) {
@@ -27,7 +29,7 @@ export async function POST(req: Request) {
 
     if (!pin || !/^\d{4,6}$/.test(pin)) {
       return NextResponse.json(
-        { error: 'PIN must be 4 to 6 digits.' },
+        { error: 'Password must be 4 to 6 digits.' },
         { status: 400 }
       );
     }
@@ -51,7 +53,7 @@ export async function POST(req: Request) {
     const now = new Date();
     const expiresAt = deviceTrialAlreadyUsed
       ? now.toISOString()
-      : new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      : new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
     const { data: newUser, error } = await supabase
       .from('users')
