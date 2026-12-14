@@ -11,12 +11,26 @@ import { BookOpen, ShieldCheck, Smartphone, KeyRound } from 'lucide-react';
 import InstallAppButton from '@/components/InstallAppButton';
 
 const SAVED_CREDS_KEY = 'gce_saved_credentials';
+const POST_LOGIN_REDIRECT_KEY = 'gce_post_login_redirect';
 
 function normalizeCameroonDigits(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (digits.startsWith('237') && digits.length >= 12) return digits.slice(3, 12);
   if (digits.startsWith('0') && digits.length >= 10) return digits.slice(1, 10);
   return digits.slice(0, 9);
+}
+
+function consumeRedirectTarget(): string {
+  try {
+    const target = sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY);
+    if (target && target.startsWith('/')) {
+      sessionStorage.removeItem(POST_LOGIN_REDIRECT_KEY);
+      return target;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return '/dashboard';
 }
 
 export default function AuthLandingPage() {
@@ -30,7 +44,7 @@ export default function AuthLandingPage() {
   useEffect(() => {
     const savedUser = localStorage.getItem('gce_user');
     if (savedUser) {
-      router.replace('/dashboard');
+      router.replace(consumeRedirectTarget());
       return;
     }
 
@@ -51,8 +65,7 @@ export default function AuthLandingPage() {
       // Ignore storage errors
     }
   }, [router]);
-
-  function handlePhoneChange(value: string) {
+    function handlePhoneChange(value: string) {
     setPhone(value);
     try {
       const raw = localStorage.getItem(SAVED_CREDS_KEY);
@@ -66,7 +79,8 @@ export default function AuthLandingPage() {
       // Ignore storage errors
     }
   }
-    async function handleSubmit(e: React.FormEvent) {
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError(null);
@@ -113,16 +127,15 @@ export default function AuthLandingPage() {
           // Ignore storage errors
         }
         localStorage.setItem('gce_user', JSON.stringify(data.user));
-        router.push('/dashboard');
+        router.push(consumeRedirectTarget());
       }
     } catch {
       setError('Network error. Please check your connection.');
     } finally {
       setLoading(false);
     }
-  }
-
-  return (
+        }
+    return (
     <main className="min-h-screen flex flex-col justify-center items-center px-4 py-10 bg-slate-950">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center space-y-2">
@@ -139,7 +152,8 @@ export default function AuthLandingPage() {
             <InstallAppButton />
           </div>
         </div>
-                <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-xl space-y-5">
+
+        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-xl space-y-5">
           <div className="grid grid-cols-2 rounded-xl bg-slate-950 p-1 border border-slate-800">
             <button
               type="button"
@@ -153,7 +167,7 @@ export default function AuthLandingPage() {
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Sign Up (7-Day Trial)
+              Sign Up (14-Day Trial)
             </button>
             <button
               type="button"
@@ -230,7 +244,7 @@ export default function AuthLandingPage() {
               {loading
                 ? 'Please wait...'
                 : mode === 'register'
-                ? 'Start My 7-Day Free Trial'
+                ? 'Start My 14-Day Free Trial'
                 : 'Log In to My Papers'}
             </button>
           </form>
