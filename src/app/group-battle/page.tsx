@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   XCircle,
   Sparkles,
+  Bot,
 } from 'lucide-react';
 
 interface Player {
@@ -23,6 +24,7 @@ interface Player {
   name: string;
   score: number;
   surrendered?: boolean;
+  isAi?: boolean;
   joinedAt: number;
 }
 
@@ -34,6 +36,31 @@ interface TurnFeedback {
   explanation: string;
 }
 
+const AI_PARTNER_POOL = [
+  'Fru', 'Ngoh Blandine', 'Amina', 'Mbah Boris', 'Tanyi', 'Eposi Mirabel',
+  'Ngwa', 'Ndi Emmanuel', 'Bianca', 'Eyong Clarisse', 'Kengne', 'Fomum Cedric',
+  'Muma', 'Tabi Vanessa', 'che', 'Bih Christelle', 'Ndifor', 'Tchinda Kevin',
+  'Achu', 'Bessem Kelly', 'Fon', 'Njoya Ibrahim', 'Sama', 'Nkeng Sandrine',
+  'Mbi', 'Wirsiy Brian', 'Kumbo', 'Etuge Nadia', 'Nfor', 'Aboubakar Musa',
+  'Zeh', 'Tambe Arnold', 'Mbarga', 'Njie Solange', 'Fobi', 'Ndong Roland',
+];
+
+function pickRandomAiPartners(count: number, excludeNames: string[]): Player[] {
+  const taken = new Set(excludeNames.map((n) => n.toLowerCase()));
+  const formatted = AI_PARTNER_POOL.map((n) => n.charAt(0).toUpperCase() + n.slice(1));
+  const available = formatted.filter((n) => !taken.has(n.toLowerCase()));
+  for (let i = available.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [available[i], available[j]] = [available[j], available[i]];
+  }
+  return available.slice(0, count).map((name, idx) => ({
+    id: `ai-bot-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    score: 0,
+    isAi: true,
+    joinedAt: Date.now() + idx + 1,
+  }));
+                                        }
 function saveMissedQuestionToBank(q: any, subjectTitle: string, selectedAnswer?: string) {
   try {
     const key = 'gce_pass_mistake_bank_v1';
@@ -60,6 +87,7 @@ function saveMissedQuestionToBank(q: any, subjectTitle: string, selectedAnswer?:
     }
   } catch {}
 }
+
 export default function GroupBattlePage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
@@ -82,11 +110,11 @@ export default function GroupBattlePage() {
   const [selectedPaperIds, setSelectedPaperIds] = useState<string[]>([]);
   const [durationMinutes, setDurationMinutes] = useState<number>(15);
   const [isPublicRoom, setIsPublicRoom] = useState(true);
+  const [partnerMode, setPartnerMode] = useState<'humans' | 'ai'>('humans');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const [roomCode, setRoomCode] = useState('');
+      const [roomCode, setRoomCode] = useState('');
   const [isHost, setIsHost] = useState(false);
   const [subjectTitle, setSubjectTitle] = useState('');
   const [yearsLabel, setYearsLabel] = useState('');
@@ -102,6 +130,7 @@ export default function GroupBattlePage() {
 
   const channelRef = useRef<any>(null);
   const feedbackRef = useRef<TurnFeedback | null>(null);
+  const aiTurnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateRef = useRef({
     players: [] as Player[],
     deck: [] as any[],
@@ -113,7 +142,8 @@ export default function GroupBattlePage() {
     subjectTitle: '',
     userId: '',
   });
-      useEffect(() => {
+
+  useEffect(() => {
     feedbackRef.current = feedback;
   }, [feedback]);
 
@@ -130,7 +160,6 @@ export default function GroupBattlePage() {
       userId: user?.id || '',
     };
   }, [players, deck, qIndex, turnIndex, isHost, roomCode, phase, subjectTitle, user]);
-
   const fetchLobbyData = useCallback(async (userId: string) => {
     try {
       const res = await fetch('/api/group-battle', {
@@ -167,10 +196,12 @@ export default function GroupBattlePage() {
 
   useEffect(() => {
     return () => {
+      if (aiTurnTimerRef.current) clearTimeout(aiTurnTimerRef.current);
       if (channelRef.current) supabase.removeChannel(channelRef.current);
     };
   }, []);
-                    useEffect(() => {
+
+  useEffect(() => {
     if (phase !== 'playing') return;
 
     window.history.pushState({ battleLock: true }, '', window.location.href);
@@ -201,9 +232,9 @@ export default function GroupBattlePage() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [phase]);
-
-  const endBattle = useCallback(async (finalPlayers: Player[]) => {
+      const endBattle = useCallback(async (finalPlayers: Player[]) => {
     if (stateRef.current.phase === 'finished') return;
+    if (aiTurnTimerRef.current) clearTimeout(aiTurnTimerRef.current);
     setPlayers(finalPlayers);
     setPhase('finished');
     setShowSurrenderConfirm(false);
@@ -228,7 +259,8 @@ export default function GroupBattlePage() {
     }
     return currentIdx;
   }
-    function connectToRoomChannel(
+
+  function connectToRoomChannel(
     code: string, myId: string, myName: string, hostFlag: boolean,
     initialDeck: any[], durationMins: number, subj: string, yrs: string
   ) {
@@ -269,8 +301,7 @@ export default function GroupBattlePage() {
         }).catch(() => {});
       }
     });
-
-    ch.on('broadcast', { event: 'game_start' }, ({ payload }) => {
+        ch.on('broadcast', { event: 'game_start' }, ({ payload }) => {
       setDeck(payload.deck);
       setPlayers(payload.players);
       setSubjectTitle(payload.subjectTitle);
@@ -287,7 +318,7 @@ export default function GroupBattlePage() {
     ch.on('broadcast', { event: 'turn_result' }, ({ payload }) => {
       setPlayers(payload.players);
       setFeedback(payload.feedback);
-      setRevealSecondsLeft(15);
+      setRevealSecondsLeft(11);
       setTimeout(() => {
         setFeedback(null);
         setRevealSecondsLeft(0);
@@ -298,9 +329,10 @@ export default function GroupBattlePage() {
           setTurnIndex(payload.nextTurnIndex);
           setTurnSecondsLeft(30);
         }
-      }, 12000);
+      }, 11000);
     });
-          ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
+
+    ch.on('broadcast', { event: 'player_surrender' }, ({ payload }) => {
       setPlayers(payload.players);
       const activeLeft = payload.players.filter((p: Player) => !p.surrendered);
       if (activeLeft.length <= 1) {
@@ -310,10 +342,11 @@ export default function GroupBattlePage() {
         setTurnSecondsLeft(30);
       }
     });
+
     ch.on('presence', { event: 'leave' }, ({ key }) => {
       const s = stateRef.current;
       if (s.phase !== 'playing' || !key) return;
-      const leavingIdx = s.players.findIndex((p) => p.id === key && !p.surrendered);
+      const leavingIdx = s.players.findIndex((p) => p.id === key && !p.surrendered && !p.isAi);
       if (leavingIdx === -1) return;
 
       const updated = s.players.map((p, idx) =>
@@ -329,7 +362,7 @@ export default function GroupBattlePage() {
         setTurnSecondsLeft(30);
       }
     });
-      
+
     ch.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         await ch.track({ id: myId, name: myName, joinedAt: Date.now() });
@@ -344,9 +377,8 @@ export default function GroupBattlePage() {
     if (initialDeck.length > 0) setDeck(initialDeck);
     setMatchSecondsLeft(durationMins * 60);
     setPhase('waiting');
-  }
-
-  async function handleCreateRoom(e: React.FormEvent) {
+    }
+    async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
     const cleanName = playerName.trim();
@@ -400,7 +432,8 @@ export default function GroupBattlePage() {
       setLoading(false);
     }
   }
-    async function handleJoinRoom(codeToJoin: string) {
+
+  async function handleJoinRoom(codeToJoin: string) {
     if (!user) return;
     const cleanName = playerName.trim();
     const cleanCode = codeToJoin.trim().toUpperCase();
@@ -415,8 +448,7 @@ export default function GroupBattlePage() {
     setLoading(true);
     setError(null);
     localStorage.setItem('gce_battle_nickname', cleanName);
-
-    try {
+                                        try {
       const res = await fetch('/api/group-battle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -443,9 +475,22 @@ export default function GroupBattlePage() {
   }
 
   async function handleStartBattle() {
-    const minRequired = user?.role === 'admin' ? 1 : 5;
+    const canStartWithAi = partnerMode === 'ai' && players.length >= 1;
+    const minRequired = user?.role === 'admin' || canStartWithAi ? 1 : 5;
     if (!isHost || players.length < minRequired || !channelRef.current || !user) return;
     setLoading(true);
+
+    const seatsNeeded = Math.max(0, 5 - players.length);
+    const aiPartners =
+      partnerMode === 'ai' && seatsNeeded > 0
+        ? pickRandomAiPartners(seatsNeeded, players.map((p) => p.name))
+        : [];
+    const finalRoster = [...players, ...aiPartners].map((p) => ({
+      ...p,
+      score: 0,
+      surrendered: false,
+    }));
+
     await fetch('/api/group-battle', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -462,7 +507,7 @@ export default function GroupBattlePage() {
       event: 'game_start',
       payload: {
         deck,
-        players: players.map((p) => ({ ...p, score: 0, surrendered: false })),
+        players: finalRoster,
         subjectTitle,
         yearsLabel,
         durationMinutes,
@@ -470,7 +515,8 @@ export default function GroupBattlePage() {
     });
     setLoading(false);
   }
-    const submitAnswer = useCallback(async (chosenOption: string) => {
+
+  const submitAnswer = useCallback(async (chosenOption: string) => {
     const s = stateRef.current;
     if (s.phase !== 'playing' || !channelRef.current || feedbackRef.current) return;
     const activePlayer = s.players[s.turnIndex];
@@ -501,7 +547,7 @@ export default function GroupBattlePage() {
         nextTurnIndex,
         finished,
         feedback: {
-          playerName: activePlayer.name,
+          playerName: activePlayer.isAi ? `${activePlayer.name} (🤖 AI)` : activePlayer.name,
           selectedOption: chosenOption === 'TIMEOUT' ? 'Time Up' : chosenOption,
           correctOption: correctOpt,
           isCorrect,
@@ -510,6 +556,31 @@ export default function GroupBattlePage() {
       },
     });
   }, []);
+            useEffect(() => {
+    if (aiTurnTimerRef.current) clearTimeout(aiTurnTimerRef.current);
+    if (phase !== 'playing' || !isHost || feedback) return;
+    const active = players[turnIndex];
+    const currentQ = deck[qIndex];
+    if (!active || !active.isAi || active.surrendered || !currentQ) return;
+
+    const thinkMs = 4000 + Math.floor(Math.random() * 6000);
+    aiTurnTimerRef.current = setTimeout(() => {
+      const correctOpt = String(currentQ.static_correct_answer || 'A').trim().toUpperCase();
+      const letters = ['A', 'B', 'C', 'D'].filter((l) => currentQ[`option_${l.toLowerCase()}`]);
+      let chosen = correctOpt;
+      if (Math.random() >= 0.72) {
+        const wrongChoices = letters.filter((l) => l !== correctOpt);
+        if (wrongChoices.length > 0) {
+          chosen = wrongChoices[Math.floor(Math.random() * wrongChoices.length)];
+        }
+      }
+      submitAnswer(chosen);
+    }, thinkMs);
+
+    return () => {
+      if (aiTurnTimerRef.current) clearTimeout(aiTurnTimerRef.current);
+    };
+  }, [phase, isHost, feedback, players, turnIndex, qIndex, deck, submitAnswer]);
 
   async function handleSurrender() {
     if (!channelRef.current || !user) return;
@@ -562,7 +633,7 @@ export default function GroupBattlePage() {
     const siteUrl = typeof window !== 'undefined' ? window.location.origin : 'https://vercel.app';
     const champion = ranked[0]?.name || 'Champion';
     const lines = ranked
-      .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}: ${p.score} pts`)
+      .map((p, i) => `${i === 0 ? '🏆' : `#${i + 1}`} ${p.name}${p.isAi ? ' (🤖 AI)' : ''}: ${p.score} pts`)
       .join('\n');
     const text = encodeURIComponent(
       `🏆 GCE Study Group Results — ${subjectTitle}!\n\nChampion: ${champion} 👑\n\n${lines}\n\nJoin next session on GCE Pass:\n${siteUrl}/group-battle`
@@ -570,7 +641,7 @@ export default function GroupBattlePage() {
     window.location.href = `whatsapp://send?text=${text}`;
   }
 
-    const recordedFinishRef = useRef(false);
+  const recordedFinishRef = useRef(false);
   useEffect(() => {
     if (phase === 'finished' && !recordedFinishRef.current && user && players.length > 0) {
       recordedFinishRef.current = true;
@@ -598,8 +669,9 @@ export default function GroupBattlePage() {
   const sortedLeaderboard = [...players].sort((a, b) => b.score - a.score);
   const mins = String(Math.floor(matchSecondsLeft / 60)).padStart(2, '0');
   const secs = String(matchSecondsLeft % 60).padStart(2, '0');
-
-  return (
+  const canHostStart =
+    players.length === 5 || user?.role === 'admin' || (partnerMode === 'ai' && players.length >= 1);
+        return (
     <AntiPiracyWrapper phoneNumber={user.phone_number}>
       <main className="min-h-screen bg-slate-950 text-white px-4 py-6 max-w-2xl mx-auto space-y-5">
         {phase !== 'playing' && (
@@ -622,7 +694,8 @@ export default function GroupBattlePage() {
             {error}
           </div>
         )}
-                {phase === 'lobby' && (
+
+        {phase === 'lobby' && (
           <div className="space-y-4">
             <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3">
               <div className="flex items-center gap-2 text-teal-400 font-extrabold text-base">
@@ -630,7 +703,7 @@ export default function GroupBattlePage() {
               </div>
               <div className="rounded-xl bg-teal-950/40 border border-teal-800/50 p-3 text-xs text-slate-200 space-y-1">
                 <div className="font-extrabold text-teal-300">📌 Study Hall Rules:</div>
-                <p>5 students per hall • 30s per turn • 15s answer &amp; explanation reveal • Any question you miss is automatically saved to <strong>My Mistake Bank</strong> for revision.</p>
+                <p>5 players per hall • 30s per turn • 11s answer &amp; explanation reveal • Play with real students or add <strong>🤖 AI Study Partners</strong> • Missed questions save to <strong>My Mistake Bank</strong>.</p>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1">Your Display Name</label>
@@ -665,7 +738,7 @@ export default function GroupBattlePage() {
                 🔑 Join Friend&apos;s Room
               </button>
             </div>
-                              {lobbyTab === 'host' ? (
+                        {lobbyTab === 'host' ? (
               <form onSubmit={handleCreateRoom} className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-3.5">
                 <h2 className="text-sm font-extrabold text-white">Pick Subject &amp; Years to Host</h2>
                 <select value={selectedEdu} onChange={(e) => { setSelectedEdu(e.target.value); setSelectedLevel(''); setSelectedDept(''); setSelectedSubject(''); setSelectedPaperIds([]); }} className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2.5 text-xs text-white">
@@ -729,7 +802,7 @@ export default function GroupBattlePage() {
                   </div>
                 </div>
                 <button type="submit" disabled={loading} className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-50">
-                  {loading ? 'Creating Room...' : 'Create 5-Player Room & Get Code'}
+                  {loading ? 'Creating Room...' : 'Create Study Room & Get Code'}
                 </button>
               </form>
             ) : (
@@ -757,13 +830,39 @@ export default function GroupBattlePage() {
             )}
           </div>
         )}
-                              {phase === 'waiting' && (
+                                                                                                        {phase === 'waiting' && (
           <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-5">
             <div className="text-center space-y-1">
               <div className="text-xs uppercase tracking-wider text-teal-400 font-bold">Share This Room Code</div>
               <div className="text-3xl font-black tracking-widest text-white">{roomCode}</div>
               <div className="text-xs text-slate-400">{subjectTitle} • {yearsLabel} • {durationMinutes} mins</div>
             </div>
+
+            {isHost && (
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-300">Choose Study Partners:</div>
+                <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-950 p-1.5 border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setPartnerMode('humans')}
+                    className={`py-2 px-2 text-xs font-extrabold rounded-lg transition ${
+                      partnerMode === 'humans' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    👥 Wait for Humans (5/5)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPartnerMode('ai')}
+                    className={`py-2 px-2 text-xs font-extrabold rounded-lg transition flex items-center justify-center gap-1 ${
+                      partnerMode === 'ai' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Bot className="w-3.5 h-3.5" /> Play with AI Partners
+                  </button>
+                </div>
+              </div>
+            )}
 
             <button
               type="button"
@@ -776,19 +875,31 @@ export default function GroupBattlePage() {
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs font-bold text-slate-300">
                 <span className="flex items-center gap-1"><Users className="w-4 h-4 text-teal-400" /> Players Joined</span>
-                <span>{players.length} / 5 Required</span>
+                <span>{partnerMode === 'ai' && isHost ? `${players.length} Human + ${Math.max(0, 5 - players.length)} AI` : `${players.length} / 5 Required`}</span>
               </div>
               {[0, 1, 2, 3, 4].map((slot) => {
                 const p = players[slot];
+                const willBeAi = !p && isHost && partnerMode === 'ai';
                 return (
                   <div
                     key={slot}
                     className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 border text-xs font-bold ${
-                      p ? 'bg-slate-800 border-teal-500/40 text-white' : 'bg-slate-950 border-slate-800 text-slate-500'
+                      p
+                        ? 'bg-slate-800 border-teal-500/40 text-white'
+                        : willBeAi
+                        ? 'bg-indigo-950/40 border-indigo-500/40 text-indigo-200'
+                        : 'bg-slate-950 border-slate-800 text-slate-500'
                     }`}
                   >
-                    <span>{p ? `${slot + 1}. ${p.name}` : `${slot + 1}. Waiting for student...`}</span>
+                    <span>
+                      {p
+                        ? `${slot + 1}. ${p.name}`
+                        : willBeAi
+                        ? `${slot + 1}. 🤖 AI Study Partner (Auto-assigned on start)`
+                        : `${slot + 1}. Waiting for student...`}
+                    </span>
                     {p && <span className="text-teal-400">Ready</span>}
+                    {willBeAi && <span className="text-[10px] bg-indigo-600/40 px-2 py-0.5 rounded-full text-indigo-200">🤖 AI</span>}
                   </div>
                 );
               })}
@@ -797,22 +908,24 @@ export default function GroupBattlePage() {
             {isHost ? (
               <button
                 type="button"
-                disabled={(user?.role === 'admin' ? players.length < 1 : players.length !== 5) || loading}
+                disabled={!canHostStart || loading}
                 onClick={handleStartBattle}
                 className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-500 font-extrabold text-sm text-white disabled:opacity-40"
               >
-                {players.length === 5 || user?.role === 'admin'
-                  ? `🔥 Start ${deck.length}-Question Study Group${players.length < 5 ? ' (Admin Solo Test)' : '!'}`
+                {canHostStart
+                  ? partnerMode === 'ai' && players.length < 5
+                    ? `🤖 Start ${deck.length}-Question Study Group with AI Partners!`
+                    : `🔥 Start ${deck.length}-Question Study Group${players.length < 5 ? ' (Admin Solo Test)' : '!'}`
                   : `Waiting for ${5 - players.length} more player(s)...`}
               </button>
             ) : (
               <div className="text-center text-xs text-amber-300 bg-amber-950/40 border border-amber-700/40 p-3 rounded-xl">
-                Waiting for Host to start once 5/5 players join...
+                Waiting for Host to start the Study Group...
               </div>
             )}
           </div>
         )}
-                {phase === 'playing' && currentQuestion && (
+                                {phase === 'playing' && currentQuestion && (
           <div className="space-y-4">
             <div className="flex items-center justify-between rounded-2xl bg-slate-900 border border-slate-800 p-3">
               <div className="flex items-center gap-3 text-xs font-extrabold">
@@ -854,15 +967,20 @@ export default function GroupBattlePage() {
                     p.id === activePlayer?.id ? 'bg-teal-950/80 border-teal-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'
                   }`}
                 >
-                  <div className="font-extrabold">#{idx + 1} {p.name} {p.surrendered ? '🏳️' : ''}</div>
+                  <div className="font-extrabold flex items-center gap-1">
+                    <span>#{idx + 1} {p.name}</span>
+                    {p.isAi && <span className="text-[10px] bg-indigo-600/40 text-indigo-200 px-1.5 py-0.5 rounded">🤖 AI</span>}
+                    {p.surrendered && <span>🏳️</span>}
+                  </div>
                   <div className="text-teal-400 font-bold">{p.score} pts</div>
                 </div>
               ))}
             </div>
-                        <div className={`rounded-2xl p-4 border space-y-4 ${isMyTurn ? 'bg-slate-900 border-teal-500 shadow-lg shadow-teal-950/50' : 'bg-slate-900 border-slate-800'}`}>
+
+            <div className={`rounded-2xl p-4 border space-y-4 ${isMyTurn ? 'bg-slate-900 border-teal-500 shadow-lg shadow-teal-950/50' : 'bg-slate-900 border-slate-800'}`}>
               <div className="flex items-center justify-between">
                 <span className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${isMyTurn ? 'bg-teal-600 text-white' : 'bg-slate-800 text-amber-300'}`}>
-                  {isMyTurn ? '🔥 YOUR TURN!' : `⏳ ${activePlayer?.name}'s Turn`}
+                  {isMyTurn ? '🔥 YOUR TURN!' : `⏳ ${activePlayer?.name}${activePlayer?.isAi ? ' (🤖 AI)' : ''}'s Turn`}
                 </span>
                 <span className="text-xs font-extrabold text-slate-300">
                   {feedback ? `Next in ${revealSecondsLeft}s` : `${turnSecondsLeft}s`}
@@ -937,6 +1055,7 @@ export default function GroupBattlePage() {
                   <div className="flex items-center gap-2 font-extrabold text-sm">
                     <span>{idx === 0 ? '🏆' : `#${idx + 1}`}</span>
                     <span>{p.name}</span>
+                    {p.isAi && <span className="text-[10px] bg-indigo-600/40 text-indigo-200 px-1.5 py-0.5 rounded">🤖 AI</span>}
                     {idx === 0 && (
                       <span className="inline-flex items-center gap-1 text-[10px] bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full font-black">
                         <Trophy className="w-3 h-3" /> CHAMPION
@@ -961,4 +1080,4 @@ export default function GroupBattlePage() {
       </main>
     </AntiPiracyWrapper>
   );
-                      }
+                    }
