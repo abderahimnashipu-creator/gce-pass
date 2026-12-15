@@ -9,9 +9,17 @@ export default function FloatingSupportButton() {
     'Hello GCE Pass Support, I need help with my account / subscription.'
   );
 
+  function handleOpenSupport(e: React.MouseEvent<HTMLAnchorElement>) {
+    if (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+      e.preventDefault();
+      window.location.href = `whatsapp://send?phone=${supportPhone}&text=${message}`;
+    }
+  }
+
   return (
     <a
-      href={`https://wa.me{supportPhone}?text=${message}`}
+      href={`https://whatsapp.com{supportPhone}&text=${message}`}
+      onClick={handleOpenSupport}
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Contact GCE Pass Support on WhatsApp"
@@ -21,4 +29,4 @@ export default function FloatingSupportButton() {
       <span>Help / Support</span>
     </a>
   );
-    }
+}
