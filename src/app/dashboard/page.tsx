@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import { isSubscriptionActive, savePaperOffline, loadPaperOffline } from '@/lib/offlineCache';
 import { getMistakes } from '@/lib/mistakeBank';
 import AntiPiracyWrapper from '@/components/AntiPiracyWrapper';
@@ -29,7 +28,7 @@ export default function StudentDashboard() {
 
   async function handleInviteFriend() {
     const siteUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    const text = `📚 Preparing for Cameroon GCE? Practice real Past Questions with verified static answers & explanations on GCE Pass Cameroon!\n\nStart your 7-day free trial now:\n${siteUrl}`;
+    const text = `📚 Preparing for Cameroon GCE? Practice real Past Questions with verified static answers & explanations on GCE Pass Cameroon!\n\nStart your 14-day free trial now:\n${siteUrl}`;
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({ text });
@@ -40,7 +39,8 @@ export default function StudentDashboard() {
     }
     window.location.href = 'whatsapp://send?text=' + encodeURIComponent(text);
   }
-    useEffect(() => {
+
+  useEffect(() => {
     setMistakeCount(getMistakes().length);
     const raw = localStorage.getItem('gce_user');
     if (!raw) { router.replace('/'); return; }
@@ -48,21 +48,22 @@ export default function StudentDashboard() {
     setUser(parsed);
     setExpired(parsed.role !== 'admin' && !isSubscriptionActive(parsed.subscription_expires_at));
 
-    supabase
-      .from('users')
-      .select('id, phone_number, role, subscription_plan, subscription_expires_at')
-      .eq('id', parsed.id)
-      .single()
-      .then(({ data }) => {
-        if (data) {
-          localStorage.setItem('gce_user', JSON.stringify(data));
-          setUser(data);
-          setExpired(data.role !== 'admin' && !isSubscriptionActive(data.subscription_expires_at));
+    fetch('/api/verify-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: parsed.id }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((result) => {
+        if (result?.user) {
+          localStorage.setItem('gce_user', JSON.stringify(result.user));
+          setUser(result.user);
+          setExpired(result.user.role !== 'admin' && !isSubscriptionActive(result.user.subscription_expires_at));
         }
-      });
+      })
+      .catch(() => {});
   }, [router]);
-
-  async function handleSelectPaper(paperMeta: any) {
+    async function handleSelectPaper(paperMeta: any) {
     if (!user) return;
     if (user.role !== 'admin' && !isSubscriptionActive(user.subscription_expires_at)) {
       setExpired(true);
@@ -100,7 +101,8 @@ export default function StudentDashboard() {
       setLoading(false);
     }
   }
-    if (!user) return null;
+
+  if (!user) return null;
 
   return (
     <AntiPiracyWrapper phoneNumber={user.phone_number}>
@@ -194,4 +196,5 @@ export default function StudentDashboard() {
       </div>
     </AntiPiracyWrapper>
   );
-}
+        }
+      
