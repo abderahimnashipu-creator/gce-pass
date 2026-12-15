@@ -96,12 +96,12 @@ export async function POST(req: Request) {
     let peakHour = -1, peakCount = 0;
     for (const [hrStr, cnt] of Object.entries(hourHits)) {
       if (cnt > peakCount) { peakCount = cnt; peakHour = Number(hrStr); }
-    }
-
-    const avgDailyMinutes = activityRows.length ? Math.round(totalMinutesAll / activityRows.length) : 0;
+          }
+          const avgDailyMinutes = activityRows.length ? Math.round(totalMinutesAll / activityRows.length) : 0;
     const peakMoment = peakHour >= 0 ? formatWatHour(peakHour) : 'No data yet';
 
     const lowActivityStudents: { phone: string; name: string; minutes: number; department: string }[] = [];
+    const studentPhones: { phone: string; department: string; isExpired: boolean }[] = [];
 
     for (const u of students) {
       if (u.created_at && u.created_at >= t24h) newLast24h++;
@@ -111,7 +111,14 @@ export async function POST(req: Request) {
       else if (hasPaid) activePaid++;
       else activeTrials++;
 
-      const ph = String(u.phone_number || '');
+      const ph = String(u.phone_number || '').trim();
+      if (ph) {
+        studentPhones.push({
+          phone: ph,
+          department: deptByPhone[ph] || 'General',
+          isExpired,
+        });
+      }
       const mins = totalMinutesByPhone[ph] || 0;
       if (!isExpired && mins <= 10 && ph) {
         lowActivityStudents.push({
@@ -147,9 +154,9 @@ export async function POST(req: Request) {
       avgDailyMinutes,
       peakMoment,
       lowActivityStudents: lowActivityStudents.slice(0, 15),
+      studentPhones,
     });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || 'Failed to load stats' }, { status: 500 });
   }
-        }
-      
+}
