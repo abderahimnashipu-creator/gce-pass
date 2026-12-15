@@ -3,13 +3,25 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { ArrowLeft, RefreshCw, Send, Radio } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Send, Radio, MessageCircle, Check } from 'lucide-react';
 
 interface OnlineStudent {
   phone: string;
   name: string;
   department: string;
 }
+
+const DEFAULT_WA_CAMPAIGN = `🚀 *UPDATE FROM GCE PASS CAMEROON!* 🇨🇲📚
+
+Hello candidate! Good news:
+1️⃣ *Free Access Extended!* Your account is active with 12+ free days remaining—just open the app and continue revising immediately.
+2️⃣ *New AI Study Partners!* You can now select *"Play with AI Partners"* in Study Group to practice 1-on-5 anytime.
+3️⃣ *Direct Support:* Tap the green *Help / Support* button inside the app anytime.
+
+⚠️ *Security Notice:* Official message from +237 6 75 55 77 52. We NEVER ask for passwords or MoMo transfers on WhatsApp.
+
+👉 Open GCE Pass now:
+https://vercel.app`;
 
 export default function AdminStatsPage() {
   const router = useRouter();
@@ -23,9 +35,11 @@ export default function AdminStatsPage() {
   const [inviteTitle, setInviteTitle] = useState('Guided Study Group starting now — join to revise together!');
   const [inviteRoomCode, setInviteRoomCode] = useState('');
   const [broadcastSent, setBroadcastSent] = useState(false);
-  const lobbyChannelRef = useRef<any>(null);
 
-  async function loadStats(adminUserId: string) {
+  const [waMessage, setWaMessage] = useState(DEFAULT_WA_CAMPAIGN);
+  const [sentPhones, setSentPhones] = useState<Record<string, boolean>>({});
+  const lobbyChannelRef = useRef<any>(null);
+    async function loadStats(adminUserId: string) {
     setLoading(true);
     setError(null);
     try {
@@ -43,12 +57,17 @@ export default function AdminStatsPage() {
       setLoading(false);
     }
   }
-    useEffect(() => {
+
+  useEffect(() => {
     const raw = localStorage.getItem('gce_user');
     if (!raw) { router.replace('/'); return; }
     const parsed = JSON.parse(raw);
     if (parsed.role !== 'admin') { router.replace('/dashboard'); return; }
     setUser(parsed);
+    try {
+      const savedSent = localStorage.getItem('gce_wa_sent_v1');
+      if (savedSent) setSentPhones(JSON.parse(savedSent));
+    } catch {}
     loadStats(parsed.id);
 
     const channel = supabase.channel('gce_live_lobby');
@@ -75,8 +94,7 @@ export default function AdminStatsPage() {
       supabase.removeChannel(channel);
     };
   }, [router]);
-
-  async function handleBroadcastInvite(e: React.FormEvent) {
+    async function handleBroadcastInvite(e: React.FormEvent) {
     e.preventDefault();
     if (onlineStudents.length === 0 || !lobbyChannelRef.current || !inviteTitle.trim()) return;
     await lobbyChannelRef.current.send({
@@ -92,6 +110,25 @@ export default function AdminStatsPage() {
     setTimeout(() => setBroadcastSent(false), 3500);
   }
 
+  function handleSendWhatsApp(phone: string, customText?: string) {
+    const cleanPhone = String(phone).replace(/\D/g, '');
+    const msg = encodeURIComponent(customText || waMessage);
+    if (!customText) {
+      const updated = { ...sentPhones, [cleanPhone]: true };
+      setSentPhones(updated);
+      try { localStorage.setItem('gce_wa_sent_v1', JSON.stringify(updated)); } catch {}
+    }
+    const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    window.location.href = isMobile
+      ? `whatsapp://send?phone=${cleanPhone}&text=${msg}`
+      : `https://whatsapp.com{cleanPhone}&text=${msg}`;
+  }
+
+  function handleResetSentMarks() {
+    setSentPhones({});
+    try { localStorage.removeItem('gce_wa_sent_v1'); } catch {}
+  }
+
   if (!user) return null;
 
   const deptCounts = onlineStudents.reduce<Record<string, number>>((acc, s) => {
@@ -99,7 +136,9 @@ export default function AdminStatsPage() {
     return acc;
   }, {});
   const availableDepts = Object.keys(deptCounts);
-                                       return (
+  const allStudentsList: { phone: string; department: string; isExpired: boolean }[] = stats?.studentPhones || [];
+  const sentCount = allStudentsList.filter((s) => sentPhones[String(s.phone).replace(/\D/g, '')]).length;
+              return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-5">
       <div className="flex items-center justify-between">
         <button onClick={() => router.push('/admin/upload')} className="flex items-center gap-1.5 text-xs text-slate-400">
@@ -142,7 +181,8 @@ export default function AdminStatsPage() {
               ))}
             </div>
           )}
-                    <form onSubmit={handleBroadcastInvite} className="space-y-2 pt-2 border-t border-sky-500/20">
+
+          <form onSubmit={handleBroadcastInvite} className="space-y-2 pt-2 border-t border-sky-500/20">
             <p className="text-[11px] font-bold text-teal-300">📣 Send Live Study Group Banner</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <select
@@ -188,7 +228,7 @@ export default function AdminStatsPage() {
             />
           </form>
         </div>
-                {stats && (
+                      {stats && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-xl bg-indigo-950/30 border border-indigo-500/30 p-3">
@@ -285,11 +325,66 @@ export default function AdminStatsPage() {
                 <p className="text-xs font-extrabold text-rose-300">🆘 Low-Activity Active Students (≤ 10 mins)</p>
                 <div className="divide-y divide-slate-800">
                   {stats.lowActivityStudents.map((s: any) => (
-                    <div key={s.phone} className="flex items-center justify-between py-1.5 text-xs">
+                    <div key={s.phone} className="flex items-center justify-between gap-2 py-1.5 text-xs">
                       <span className="text-white font-semibold">{s.name} <span className="text-slate-400">(+{s.phone})</span></span>
-                      <span className="text-slate-300">{s.department} • <strong className="text-rose-300">{s.minutes}m</strong></span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-slate-300">{s.department} • <strong className="text-rose-300">{s.minutes}m</strong></span>
+                        <button
+                          type="button"
+                          onClick={() => handleSendWhatsApp(s.phone, `Hello from GCE Pass Support (+237 6 75 55 77 52)! 👋 Just checking in—are you able to open your ${s.department} past questions smoothly? Let us know if you need any help!`)}
+                          className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2 py-1 text-[11px] font-bold text-white"
+                        >
+                          Check In
+                        </button>
+                      </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {allStudentsList.length > 0 && (
+              <div className="rounded-xl bg-emerald-950/20 border border-emerald-500/30 p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-extrabold text-emerald-300">
+                    📲 1-Tap WhatsApp Update Campaign ({sentCount}/{allStudentsList.length} Sent)
+                  </p>
+                  {sentCount > 0 && (
+                    <button type="button" onClick={handleResetSentMarks} className="text-[11px] text-slate-400 underline">
+                      Reset Sent
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={5}
+                  value={waMessage}
+                  onChange={(e) => setWaMessage(e.target.value)}
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 p-2.5 text-xs text-white focus:outline-none"
+                />
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-800 rounded-lg bg-slate-950/70 border border-slate-800 px-3">
+                  {allStudentsList.map((s) => {
+                    const clean = String(s.phone).replace(/\D/g, '');
+                    const isSent = Boolean(sentPhones[clean]);
+                    return (
+                      <div key={s.phone} className="flex items-center justify-between py-2 text-xs">
+                        <div>
+                          <span className="font-bold text-white">+{s.phone}</span>
+                          <span className="ml-2 text-[11px] text-slate-400">{s.department}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSendWhatsApp(s.phone)}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold ${
+                            isSent
+                              ? 'bg-slate-800 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          }`}
+                        >
+                          {isSent ? <><Check className="w-3 h-3" /> Sent</> : <><MessageCircle className="w-3 h-3" /> Send WhatsApp</>}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
