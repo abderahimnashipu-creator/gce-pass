@@ -1,11 +1,12 @@
 "use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { getMistakes } from "@/lib/mistakeBank";
 
 export default function ReadinessCard() {
   const [score, setScore] = useState(0);
   const [streak, setStreak] = useState(1);
-  const [weakTopic, setWeakTopic] = useState("Start a paper to unlock");
+  const [weakTopic, setWeakTopic] = useState("All topics looking good!");
   const [dueCount, setDueCount] = useState(0);
 
   useEffect(() => {
@@ -20,29 +21,30 @@ export default function ReadinessCard() {
         localStorage.setItem("gce_study_streak", String(nextStreak));
         setStreak(nextStreak);
       } else setStreak(savedStreak);
-            const raw = JSON.parse(localStorage.getItem("gce_mastery_stats_v1") || "{}");
-      const entries = Object.values(raw) as { attempts?: number; correct?: number; subjectName?: string }[];
-      if (entries.length > 0) {
-        let totA = 0, totC = 0, lowestRate = 101, weakest = "General Revision";
-        entries.forEach((e) => {
-          const a = e.attempts || 0, c = e.correct || 0;
-          totA += a; totC += c;
-          if (a > 0 && (c / a) * 100 < lowestRate) { lowestRate = (c / a) * 100; weakest = e.subjectName || weakest; }
-        });
-        setScore(totA > 0 ? Math.min(100, Math.round((totC / totA) * 100)) : 0);
-        setWeakTopic(weakest);
-        setDueCount(Math.max(0, totA - totC));
-      }
+
+      const mistakes = getMistakes();
+      setDueCount(mistakes.length);
+
+      const counts: Record<string, number> = {};
+      mistakes.forEach((m) => { const s = m.subjectName || "Revision"; counts[s] = (counts[s] || 0) + 1; });
+      const topWeak = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+      if (topWeak) setWeakTopic(`${topWeak[0]} (${topWeak[1]} missed)`);
+
+      const raw = JSON.parse(localStorage.getItem("gce_mastery_stats_v1") || "{}");
+      const vals = Object.values(raw) as any[];
+      const mastered = vals.filter((v) => (v?.streak || v?.correct || 0) >= 2).length;
+      const totalTracked = Math.max(vals.length, mistakes.length);
+      if (totalTracked > 0) setScore(Math.min(100, Math.round(((totalTracked - mistakes.length + mastered) / (totalTracked + mastered)) * 100)));
     } catch {}
   }, []);
 
   return (
-    <div className="mb-4 rounded-2xl border border-emerald-500/30 bg-slate-900/90 p-4 shadow-lg">
+    <div className="rounded-2xl border border-emerald-500/30 bg-slate-950/90 p-3.5 shadow-lg">
       <div className="flex items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400">Exam Readiness • {streak} Day Streak 🔥</p>
           <p className="mt-0.5 text-2xl font-extrabold text-white">{score}% <span className="text-xs font-normal text-slate-400">Mastery</span></p>
-          <p className="mt-1 text-xs text-slate-300 truncate max-w-[200px]">Focus: <span className="text-emerald-300">{weakTopic}</span></p>
+          <p className="mt-1 text-xs text-slate-300 truncate">Focus: <span className="text-emerald-300">{weakTopic}</span></p>
         </div>
         <Link href="/mistakes" className="shrink-0 rounded-xl bg-amber-400 px-3.5 py-2.5 text-center text-xs font-bold text-slate-950 shadow">
           ⚡ 5-Min Drill<br /><span className="text-[10px] font-medium">({dueCount} due)</span>
