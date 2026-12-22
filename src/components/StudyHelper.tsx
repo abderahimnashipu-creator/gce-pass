@@ -1,13 +1,14 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
-const GUIDE_ITEMS = [
-  { keys: ["paper", "exam", "start", "trial"], href: "/dashboard", title: "Past Papers & Free Trial", text: "Welcome to GCE Pass. Pick your Education Type, Level, Subject, and Year to practice with verified answers—free for 14 days." },
-  { keys: ["group", "battle", "friend", "play"], href: "/group-battle", title: "5-Player Study Group", text: "Here is Study Group, where up to 5 students or AI partners compete live for the Champion Cup." },
-  { keys: ["time", "schedule", "plan"], href: "/timetable", title: "Study Timetable", text: "In your Timetable, organize your weekly reading slots so you stay ready for exam day." },
-  { keys: ["mix", "year", "offline"], href: "/mixed-practice", title: "Mixed Years Offline", text: "Mixed Years shuffles up to 50 questions across multiple years and works 100% offline." },
-  { keys: ["mistake", "bank", "wrong", "price", "pay", "cost"], href: "/mistakes", title: "Mistake Bank & Plans", text: "Every missed question saves to Mistake Bank automatically. Full access is just 350 francs monthly or 2,100 francs yearly." }
+const TOUR_STEPS = [
+  { href: "/dashboard", match: "Exam Readiness", title: "Exam Readiness & 5-Min Drill", desc: "Track your daily study streak, mastery percentage, and launch a 5-minute drill from your missed questions." },
+  { href: "/dashboard", match: "Education Type", title: "Past Papers & Audio Read-Aloud", desc: "Select your Education Type, Level, Subject, and Year—with built-in audio read-aloud and WhatsApp scorecards." },
+  { href: "/group-battle", match: "", title: "5-Player Live Study Group", desc: "Compete with classmates or AI study partners in real time and earn the Champion Cup." },
+  { href: "/timetable", match: "", title: "Offline Revision Timetable", desc: "Schedule your weekly reading slots so you stay consistent right up to exam day." },
+  { href: "/mixed-practice", match: "", title: "Multi-Year Mixed Practice", desc: "Combine questions across multiple exam years and practice 100% offline." },
+  { href: "/mistakes", match: "", title: "Automated Mistake Bank", desc: "Every missed question is stored here automatically so you can review and master weak areas." }
 ];
 
 export default function StudyHelper() {
@@ -15,80 +16,86 @@ export default function StudyHelper() {
   const [open, setOpen] = useState(false);
   const [idx, setIdx] = useState(0);
   const [muted, setMuted] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [caption, setCaption] = useState("");
-    const runStep = useCallback((stepIndex: number, autoAdvance: boolean) => {
-    const item = GUIDE_ITEMS[stepIndex];
-    setIdx(stepIndex);
-    setCaption(item.title);
-    if (item.href) router.push(item.href);
+  const [speaking, setSpeaking] = useState(false);
+    useEffect(() => {
+    document.querySelectorAll("[data-tour-active]").forEach((el) => {
+      el.removeAttribute("data-tour-active");
+      (el as HTMLElement).style.outline = "";
+      (el as HTMLElement).style.boxShadow = "";
+    });
+    if (!open) { setSpeaking(false); return; }
 
-    setTimeout(() => window.scrollTo({ top: 150, behavior: "smooth" }), 400);
+    const step = TOUR_STEPS[idx];
+    if (step.href) router.push(step.href);
+
+    const advance = () => {
+      if (idx + 1 < TOUR_STEPS.length) setIdx(idx + 1);
+      else { setOpen(false); router.push("/dashboard"); }
+    };
+
+    const scrollTimer = setTimeout(() => {
+      const target = step.match
+        ? (Array.from(document.querySelectorAll("select, button, p, h2")).find((el) => el.textContent?.includes(step.match)) as HTMLElement | undefined)
+        : undefined;
+      if (target) {
+        const box = (target.closest("div.rounded-2xl") as HTMLElement) || target;
+        box.setAttribute("data-tour-active", "true");
+        box.style.outline = "2px solid #fbbf24";
+        box.style.boxShadow = "0 0 24px rgba(251,191,36,0.45)";
+        box.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else window.scrollTo({ top: 140, behavior: "smooth" });
+    }, 450);
 
     if (!muted && typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
-      const msg = new SpeechSynthesisUtterance(item.text);
-      const v = window.speechSynthesis.getVoices().find((x) => x.name.includes("Google UK English") || x.name.includes("Google US English"));
-      if (v) msg.voice = v;
+      const msg = new SpeechSynthesisUtterance(`${step.title}. ${step.desc}`);
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = voices.find((v) => v.name.includes("Google UK English") || v.name.includes("Google US English"));
+      if (preferred) msg.voice = preferred;
       msg.rate = 0.96;
-      msg.onend = () => {
-        if (autoAdvance && stepIndex + 1 < GUIDE_ITEMS.length) setTimeout(() => runStep(stepIndex + 1, true), 700);
-        else if (autoAdvance) { setOpen(false); router.push("/dashboard"); }
-      };
+      msg.onstart = () => setSpeaking(true);
+      msg.onend = () => { setSpeaking(false); setTimeout(advance, 800); };
       window.speechSynthesis.speak(msg);
-    } else if (autoAdvance) {
-      setTimeout(() => (stepIndex + 1 < GUIDE_ITEMS.length ? runStep(stepIndex + 1, true) : (setOpen(false), router.push("/dashboard"))), 4500);
+      return () => { clearTimeout(scrollTimer); window.speechSynthesis.cancel(); setSpeaking(false); };
+    } else {
+      const muteTimer = setTimeout(advance, 4500);
+      return () => { clearTimeout(scrollTimer); clearTimeout(muteTimer); };
     }
-  }, [muted, router]);
+  }, [open, idx, muted, router]);
 
-  useEffect(() => () => { if (typeof window !== "undefined") window.speechSynthesis?.cancel(); }, []);
-
-  const listenVoice = () => {
-    const SR = typeof window !== "undefined" && ((window as unknown as { webkitSpeechRecognition?: new () => { lang: string; start: () => void; onresult: (e: { results: { transcript: string }[][] }) => void; onend: () => void } }).webkitSpeechRecognition);
-    if (!SR) { runStep((idx + 1) % GUIDE_ITEMS.length, false); return; }
-    window.speechSynthesis?.cancel();
-    const rec = new SR();
-    rec.lang = "en-US";
-    setListening(true);
-    setCaption("Listening...");
-    rec.onresult = (e) => {
-      const said = e.results[0][0].transcript.toLowerCase();
-      const found = GUIDE_ITEMS.findIndex((g) => g.keys.some((k) => said.includes(k)));
-      runStep(found >= 0 ? found : (idx + 1) % GUIDE_ITEMS.length, false);
-    };
-    rec.onend = () => setListening(false);
-    rec.start();
-  };
-
-  if (!open) {
-    return (
-      <button onClick={() => { setOpen(true); runStep(0, true); }} className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full border border-slate-700 bg-[#0b1528]/95 px-4 py-2.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
-        <span className="h-2 w-2 rounded-full bg-amber-400" />
-        <span>STUDY GUIDE</span>
-      </button>
-    );
-  }
+  const progress = Math.round(((idx + 1) / TOUR_STEPS.length) * 100);
 
   return (
-    <div className="fixed bottom-16 left-3 right-3 z-50 mx-auto max-w-md rounded-2xl border border-slate-700/90 bg-[#0b1528]/95 p-3 text-white shadow-2xl backdrop-blur-md font-sans">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${listening ? "animate-pulse bg-emerald-500 text-slate-950" : "bg-sky-500/20 text-sky-400"}`}>👤</span>
-          <div className="truncate">
-            <p className="text-[11px] font-bold tracking-wider text-slate-300 uppercase">STUDY GUIDE</p>
-            <p className="truncate text-xs text-amber-300">{caption}</p>
+    <div className="fixed bottom-3 left-3 right-3 z-50 pointer-events-none sm:right-auto sm:w-[340px] font-sans">
+      {open && (
+        <div className="pointer-events-auto mb-2 overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900/95 text-slate-100 shadow-2xl backdrop-blur-md">
+          <div className="h-1 w-full bg-slate-800">
+            <div className="h-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all duration-500" style={{ width: `${progress}%` }} />
+          </div>
+          <div className="p-3.5">
+            <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-slate-400">
+              <span className="flex items-center gap-1.5 text-amber-400">
+                <span className={`h-2 w-2 rounded-full ${speaking ? "animate-ping bg-emerald-400" : "bg-amber-400"}`} />
+                PLATFORM TOUR • {idx + 1} OF {TOUR_STEPS.length}
+              </span>
+              <button onClick={() => setMuted(!muted)} className="text-slate-300 hover:text-white underline">{muted ? "Unmute" : "Mute"}</button>
+            </div>
+            <p className="mb-1 text-sm font-semibold tracking-tight text-white">{TOUR_STEPS[idx].title}</p>
+            <p className="mb-3 text-xs leading-relaxed text-slate-300">{TOUR_STEPS[idx].desc}</p>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {idx > 0 && <button onClick={() => setIdx(idx - 1)} className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200">← Back</button>}
+                <button onClick={() => (idx + 1 < TOUR_STEPS.length ? setIdx(idx + 1) : (setOpen(false), router.push("/dashboard")))} className="rounded-lg bg-amber-400 px-3 py-1 text-xs font-semibold text-slate-950">{idx + 1 === TOUR_STEPS.length ? "Finish" : "Next →"}</button>
+              </div>
+              <button onClick={() => { setOpen(false); window.speechSynthesis?.cancel(); }} className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:text-white">End Tour</button>
+            </div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button onClick={listenVoice} aria-label="Speak question" className={`flex h-8 w-8 items-center justify-center rounded-full border ${listening ? "border-emerald-400 bg-emerald-500 text-slate-950" : "border-slate-700 bg-slate-800/90 text-slate-200"}`}>🎤</button>
-          <button onClick={() => { setMuted(!muted); window.speechSynthesis?.cancel(); }} aria-label="Toggle sound" className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-700 bg-slate-800/90 text-slate-200">{muted ? "🔇" : "🔊"}</button>
-          <button onClick={() => { setOpen(false); window.speechSynthesis?.cancel(); }} aria-label="Close" className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-700 bg-slate-800/90 text-slate-200">✕</button>
-        </div>
-      </div>
-      <div className="mt-2.5 flex items-center gap-2">
-        <button onClick={() => runStep((idx + 1) % GUIDE_ITEMS.length, false)} className="rounded-full border border-slate-700 bg-slate-800/90 px-3 py-1 text-xs font-medium text-slate-200 hover:border-amber-400">Another question</button>
-        <button onClick={() => runStep(0, true)} className="rounded-full border border-amber-400/50 bg-amber-400/10 px-3 py-1 text-xs font-medium text-amber-300">Auto-tour all</button>
-      </div>
+      )}
+      <button onClick={() => (open ? (setOpen(false), window.speechSynthesis?.cancel()) : (setIdx(0), setOpen(true)))} className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/95 px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+        <span>{open ? "Close" : "Tour"}</span>
+      </button>
     </div>
   );
 }
