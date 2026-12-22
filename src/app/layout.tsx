@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import Script from 'next/script';
 import GlobalPresenceTracker from '@/components/GlobalPresenceTracker';
 import FloatingSupportButton from '@/components/FloatingSupportButton';
+import StudyHelper from '@/components/StudyHelper';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -33,6 +34,7 @@ export default function RootLayout({
       <body className="bg-slate-950 text-slate-100 min-h-screen antialiased">
         <GlobalPresenceTracker />
         {children}
+        <StudyHelper />
         <FloatingSupportButton />
         <Script id="register-sw" strategy="afterInteractive">
           {`
