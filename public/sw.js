@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gce-pass-offline-v2';
+const CACHE_NAME = 'gce-pass-offline-v3';
 const PRECACHE_URLS = ['/', '/dashboard', '/manifest.json'];
 
 self.addEventListener('install', (event) => {
@@ -42,29 +42,25 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
-          return (
-            (await cache.match(url.pathname)) ||
-            (await cache.match('/dashboard')) ||
-            (await cache.match('/'))
-          );
+          return (await cache.match(url.pathname)) || (await cache.match('/dashboard')) || (await cache.match('/'));
         })
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request, { ignoreSearch: url.pathname.startsWith('/_next/') }).then((cached) => {
-      if (cached) return cached;
-      return fetch(request)
-        .then((res) => {
-          if (res && res.status === 200 && (res.type === 'basic' || res.type === 'cors')) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(request, copy));
-          }
-          return res;
-        })
-        .catch(() => new Response('', { status: 408 }));
-    })
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((res) => {
+            if (res && res.status === 200 && (res.type === 'basic' || res.type === 'cors')) {
+              cache.put(request, res.clone());
+            }
+            return res;
+          })
+          .catch(() => cached || new Response('', { status: 408 }));
+        return cached || networkFetch;
+      })
+    )
   );
 });
-  
