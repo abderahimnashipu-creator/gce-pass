@@ -3,11 +3,11 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
 const TOUR_STEPS = [
-  { href: "/dashboard", match: "Education Type", title: "1. Past Papers & Answers", desc: "Opening the Dashboard—pick your Education Type, Level, Subject, and Year to practice." },
-  { href: "/group-battle", match: "", title: "2. 5-Player Study Group", desc: "Opening Study Group—practice live with friends or AI partners to win the Champion Cup." },
-  { href: "/timetable", match: "", title: "3. Personal Timetable", desc: "Opening your Study Timetable—plan your daily revision schedule for exam day." },
-  { href: "/mixed-practice", match: "", title: "4. Mixed Years Practice", desc: "Opening Mixed Years—shuffle up to 50 past questions across multiple years offline." },
-  { href: "/mistakes", match: "", title: "5. My Mistake Bank", desc: "Opening Mistake Bank—every question you miss is saved here automatically to master." }
+  { href: "/dashboard", match: "Education Type", title: "Past Papers & Verified Answers", desc: "Select your Education Type, Level, Department, and Year to launch timed Paper 1 exams." },
+  { href: "/group-battle", match: "", title: "5-Player Live Study Group", desc: "Compete with classmates or AI study partners in real time and earn the Champion Cup." },
+  { href: "/timetable", match: "", title: "Offline Revision Timetable", desc: "Schedule your weekly reading slots so you stay consistent right up to exam day." },
+  { href: "/mixed-practice", match: "", title: "Multi-Year Mixed Practice", desc: "Combine questions across multiple exam years and practice 100% offline." },
+  { href: "/mistakes", match: "", title: "Automated Mistake Bank", desc: "Every missed question is stored here automatically so you can review and master weak areas." }
 ];
 
 export default function StudyHelper() {
@@ -15,8 +15,15 @@ export default function StudyHelper() {
   const [open, setOpen] = useState(false);
   const [idx, setIdx] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
     useEffect(() => {
-    if (!open) return;
+    document.querySelectorAll("[data-tour-active]").forEach((el) => {
+      el.removeAttribute("data-tour-active");
+      (el as HTMLElement).style.outline = "";
+      (el as HTMLElement).style.boxShadow = "";
+    });
+    if (!open) { setSpeaking(false); return; }
+
     const step = TOUR_STEPS[idx];
     if (step.href) router.push(step.href);
 
@@ -29,42 +36,63 @@ export default function StudyHelper() {
       const target = step.match
         ? (Array.from(document.querySelectorAll("select, button, h2")).find((el) => el.textContent?.includes(step.match)) as HTMLElement | undefined)
         : undefined;
-      if (target) { target.style.outline = "3px solid #fbbf24"; target.scrollIntoView({ behavior: "smooth", block: "center" }); }
-      else window.scrollTo({ top: 180, behavior: "smooth" });
-    }, 500);
+      if (target) {
+        target.setAttribute("data-tour-active", "true");
+        target.style.outline = "2px solid #fbbf24";
+        target.style.boxShadow = "0 0 24px rgba(251,191,36,0.45)";
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else window.scrollTo({ top: 140, behavior: "smooth" });
+    }, 450);
 
     if (!muted && typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const msg = new SpeechSynthesisUtterance(`${step.title}. ${step.desc}`);
-      msg.lang = "en-US";
-      msg.onend = () => setTimeout(advance, 800);
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = voices.find((v) => v.name.includes("Google UK English") || v.name.includes("Google US English"));
+      if (preferred) msg.voice = preferred;
+      msg.rate = 0.96;
+      msg.onstart = () => setSpeaking(true);
+      msg.onend = () => { setSpeaking(false); setTimeout(advance, 800); };
       window.speechSynthesis.speak(msg);
-      return () => { clearTimeout(scrollTimer); window.speechSynthesis.cancel(); };
+      return () => { clearTimeout(scrollTimer); window.speechSynthesis.cancel(); setSpeaking(false); };
     } else {
       const muteTimer = setTimeout(advance, 4500);
       return () => { clearTimeout(scrollTimer); clearTimeout(muteTimer); };
     }
   }, [open, idx, muted, router]);
 
+  const progress = Math.round(((idx + 1) / TOUR_STEPS.length) * 100);
+
   return (
-    <div className="fixed bottom-4 left-4 z-50 max-w-[285px] font-sans">
+    <div className="fixed bottom-4 left-4 right-4 z-50 pointer-events-none sm:right-auto sm:w-[340px] font-sans">
       {open && (
-        <div className="mb-2 rounded-2xl border border-amber-400/60 bg-[#0D4A3A] p-3.5 text-white shadow-2xl">
-          <div className="mb-1 flex items-center justify-between text-xs text-amber-300">
-            <span>Live Tour ({idx + 1}/{TOUR_STEPS.length})</span>
-            <button onClick={() => setMuted(!muted)} className="underline">{muted ? "Sound On" : "Mute"}</button>
+        <div className="pointer-events-auto mb-2.5 overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900/95 text-slate-100 shadow-2xl backdrop-blur-md">
+          <div className="h-1 w-full bg-slate-800">
+            <div className="h-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all duration-500" style={{ width: `${progress}%` }} />
           </div>
-          <p className="mb-1 text-sm font-bold">{TOUR_STEPS[idx].title}</p>
-          <p className="mb-3 text-xs leading-relaxed text-emerald-100">{TOUR_STEPS[idx].desc}</p>
-          <div className="flex gap-2">
-            <button onClick={() => (idx + 1 < TOUR_STEPS.length ? setIdx(idx + 1) : (setOpen(false), router.push("/dashboard")))} className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#141A18]">Next →</button>
-            <button onClick={() => { setOpen(false); window.speechSynthesis?.cancel(); }} className="rounded-lg bg-[#135C48] px-3 py-1.5 text-xs">Stop</button>
+          <div className="p-4">
+            <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-400">
+              <span className="flex items-center gap-1.5 text-amber-400">
+                <span className={`h-2 w-2 rounded-full ${speaking ? "animate-ping bg-emerald-400" : "bg-amber-400"}`} />
+                PLATFORM TOUR • {idx + 1} OF {TOUR_STEPS.length}
+              </span>
+              <button onClick={() => setMuted(!muted)} className="text-slate-300 hover:text-white underline">{muted ? "Unmute" : "Mute"}</button>
+            </div>
+            <p className="mb-1 text-sm font-semibold tracking-tight text-white">{TOUR_STEPS[idx].title}</p>
+            <p className="mb-3.5 text-xs leading-relaxed text-slate-300">{TOUR_STEPS[idx].desc}</p>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {idx > 0 && <button onClick={() => setIdx(idx - 1)} className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200">← Back</button>}
+                <button onClick={() => (idx + 1 < TOUR_STEPS.length ? setIdx(idx + 1) : (setOpen(false), router.push("/dashboard")))} className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950">{idx + 1 === TOUR_STEPS.length ? "Finish" : "Next →"}</button>
+              </div>
+              <button onClick={() => { setOpen(false); window.speechSynthesis?.cancel(); }} className="rounded-lg px-2.5 py-1.5 text-xs text-slate-400 hover:text-white">End Tour</button>
+            </div>
           </div>
         </div>
       )}
-      <button onClick={() => (open ? (setOpen(false), window.speechSynthesis?.cancel()) : (setIdx(0), setOpen(true)))} className="flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-[#0D4A3A] px-3.5 py-2 text-xs font-semibold text-white shadow-lg">
-        <span>✨</span>
-        <span>{open ? "Stop Tour" : "Tour App"}</span>
+      <button onClick={() => (open ? (setOpen(false), window.speechSynthesis?.cancel()) : (setIdx(0), setOpen(true)))} className="pointer-events-auto flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900/95 px-4 py-2.5 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+        <span className="h-2 w-2 rounded-full bg-amber-400" />
+        <span>{open ? "Close Guide" : "Platform Tour"}</span>
       </button>
     </div>
   );
