@@ -10,6 +10,8 @@ import PaperSelector from '@/components/PaperSelector';
 import Paper1Simulator, { QuestionItem } from '@/components/Paper1Simulator';
 import StructuredPaperViewer from '@/components/StructuredPaperViewer';
 import InstallAppButton from '@/components/InstallAppButton';
+import ReadinessCard from '@/components/ReadinessCard';
+
 import { LogOut, WifiOff, ShieldAlert, Upload, Users, Share2, BookmarkCheck, Calendar, Trophy, Shuffle } from 'lucide-react';
 
 export default function StudentDashboard() {
@@ -39,8 +41,7 @@ export default function StudentDashboard() {
     }
     window.location.href = 'whatsapp://send?text=' + encodeURIComponent(text);
   }
-
-  useEffect(() => {
+    useEffect(() => {
     setMistakeCount(getMistakes().length);
     const raw = localStorage.getItem('gce_user');
     if (!raw) { router.replace('/'); return; }
@@ -63,7 +64,8 @@ export default function StudentDashboard() {
       })
       .catch(() => {});
   }, [router]);
-    async function handleSelectPaper(paperMeta: any) {
+
+  async function handleSelectPaper(paperMeta: any) {
     if (!user) return;
     if (user.role !== 'admin' && !isSubscriptionActive(user.subscription_expires_at)) {
       setExpired(true);
@@ -103,8 +105,7 @@ export default function StudentDashboard() {
   }
 
   if (!user) return null;
-
-  return (
+    return (
     <AntiPiracyWrapper phoneNumber={user.phone_number}>
       {(expired || showUpgrade) && (
         <SubscriptionModal
@@ -156,7 +157,10 @@ export default function StudentDashboard() {
               <LogOut className="w-4 h-4" />
             </button>
           </div>
-          <div className="w-full grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-800">
+          <div className="w-full pt-2 border-t border-slate-800">
+            <ReadinessCard />
+          </div>
+          <div className="w-full grid grid-cols-2 gap-2.5">
             <div className="rounded-xl bg-[#26190d] border border-amber-500/40 p-2.5">
               <div className="text-[10px] uppercase tracking-wide text-amber-300 font-semibold">📅 GCE Practicals</div>
               <div className="text-sm font-extrabold text-white mt-0.5">{practicalDays} Days Left</div>
@@ -196,5 +200,4 @@ export default function StudentDashboard() {
       </div>
     </AntiPiracyWrapper>
   );
-        }
-      
+}
