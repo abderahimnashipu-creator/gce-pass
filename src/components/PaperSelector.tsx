@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
+import { getOverallMastery, recordSubjectOpened } from '@/lib/masteryTracker';
+import { getMistakes } from '@/lib/mistakeBank';
 
 function readCache(key: string): any[] {
   try {
@@ -61,6 +63,8 @@ export default function PaperSelector({
   const [subjects, setSubjects] = useState<any[]>([]);
   const [papers, setPapers] = useState<any[]>([]);
   const [isOffline, setIsOffline] = useState(false);
+  const [subjectMap, setSubjectMap] = useState<Record<string, number>>({});
+  const [countedSubjects, setCountedSubjects] = useState(0);
 
   const [eduId, setEduId] = useState('');
   const [levelId, setLevelId] = useState('');
@@ -69,7 +73,15 @@ export default function PaperSelector({
   const [year, setYear] = useState('');
   const [paperId, setPaperId] = useState('');
 
+  const refreshMastery = () => {
+    const mistakeSubjects = getMistakes().map((m) => m.subjectName || '');
+    const res = getOverallMastery(mistakeSubjects);
+    setSubjectMap(res.subjectMap);
+    setCountedSubjects(res.countedSubjects);
+  };
+
   useEffect(() => {
+    refreshMastery();
     setIsOffline(!navigator.onLine);
     const goOffline = () => setIsOffline(true);
     const goOnline = () => setIsOffline(false);
@@ -89,8 +101,7 @@ export default function PaperSelector({
       if (!error && data) { setEduTypes(data); writeCache(key, data); }
     });
   }, []);
-
-  useEffect(() => {
+    useEffect(() => {
     if (!eduId) return;
     setLevelId(''); setDeptId(''); setSubjectId(''); setYear(''); setPaperId('');
     const key = `gce_cache_levels_${eduId}`;
@@ -110,7 +121,8 @@ export default function PaperSelector({
       if (!error && data) { writeCache(key, data); applyAutoLevel(data); }
     });
   }, [eduId, eduTypes]);
-      useEffect(() => {
+
+  useEffect(() => {
     if (!levelId) return;
     setDeptId(''); setSubjectId(''); setYear(''); setPaperId('');
     const key = `gce_cache_depts_${levelId}`;
@@ -133,15 +145,24 @@ export default function PaperSelector({
   useEffect(() => {
     if (!subjectId) return;
     setYear(''); setPaperId('');
+    const subj = subjects.find((s) => s.id === subjectId);
+    const subjLabel = subj ? `${subj.code ? `${subj.code} - ` : ''}${subj.name}` : '';
+    if (subjLabel) {
+      recordSubjectOpened(subjLabel);
+      refreshMastery();
+    }
     const key = `gce_cache_papers_${subjectId}`;
     setPapers(readCache(key));
     supabase.from('papers').select('*').eq('subject_id', subjectId).eq('is_published', true).order('year', { ascending: false }).then(({ data, error }) => {
       if (!error && data) { setPapers(data); writeCache(key, data); }
     });
-  }, [subjectId]);
+  }, [subjectId, subjects]);
 
   const years = Array.from(new Set(papers.map((p) => p.year)));
   const yearPapers = papers.filter((p) => String(p.year) === String(year));
+  const activeSubj = subjects.find((s) => s.id === subjectId);
+  const activeSubjLabel = activeSubj ? `${activeSubj.code ? `${activeSubj.code} - ` : ''}${activeSubj.name}` : '';
+  const activeSubjPct = activeSubjLabel ? (subjectMap[activeSubjLabel] ?? 0) : 0;
 
   const getSelectStyle = (active: boolean, filled: boolean) =>
     `rounded-xl bg-slate-800 border p-3 text-sm text-white transition disabled:opacity-40 ${
@@ -206,7 +227,11 @@ export default function PaperSelector({
 
         <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)} disabled={!deptId} className={getSelectStyle(!!deptId && !subjectId, !!subjectId)}>
           <option value="">📚 Subject</option>
-          {subjects.map((s) => <option key={s.id} value={s.id}>{s.code ? `${s.code} - ` : ''}{s.name}</option>)}
+          {subjects.map((s) => {
+            const lbl = `${s.code ? `${s.code} - ` : ''}${s.name}`;
+            const pct = subjectMap[lbl];
+            return <option key={s.id} value={s.id}>{lbl}{typeof pct === 'number' ? ` (${pct}%)` : ''}</option>;
+          })}
         </select>
 
         <select value={year} onChange={(e) => { setYear(e.target.value); setPaperId(''); }} disabled={!subjectId} className={getSelectStyle(!!subjectId && !year, !!year)}>
@@ -219,9 +244,10 @@ export default function PaperSelector({
           onChange={(e) => {
             setPaperId(e.target.value);
             const found = papers.find((p) => p.id === e.target.value);
-            const subj = subjects.find((s) => s.id === subjectId);
-            const subjLabel = subj ? `${subj.code ? `${subj.code} - ` : ''}${subj.name}` : 'General Practice';
-            if (found) onSelectPaper({ ...found, subject_name: subjLabel });
+            if (found) {
+              if (activeSubjLabel) recordSubjectOpened(activeSubjLabel);
+              onSelectPaper({ ...found, subject_name: activeSubjLabel || 'General Practice' });
+            }
           }}
           disabled={!year}
           className={getSelectStyle(!!year && !paperId, !!paperId)}
@@ -230,7 +256,24 @@ export default function PaperSelector({
           {yearPapers.map((p) => <option key={p.id} value={p.id}>Paper {p.paper_number}</option>)}
         </select>
       </div>
+
+      {activeSubjLabel && (
+        <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-3">
+          <div className="flex items-center justify-between text-xs mb-1.5">
+            <span className="font-semibold text-slate-200 truncate pr-2">📊 {activeSubjLabel}</span>
+            <span className="shrink-0 font-bold text-emerald-400">{activeSubjPct}% Mastery</span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-500"
+              style={{ width: `${Math.max(4, activeSubjPct)}%` }}
+            />
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">
+            Tracking {countedSubjects}/11 active GCE subjects • Complete a Paper 1 test to raise this bar
+          </p>
+        </div>
+      )}
     </section>
   );
-                                      }
-                              
+}
