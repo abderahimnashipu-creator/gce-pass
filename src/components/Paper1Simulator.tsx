@@ -80,6 +80,7 @@ export default function Paper1Simulator({
       const pct = Math.round((correctCount / questions.length) * 100);
       const { letter } = getGceGradeInfo(pct);
       recordTimedExamResult(subjectName, letter, isMixedYears, pct);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('gce_mastery_updated'));
       if (onExamCompleted) onExamCompleted();
     }
   }
@@ -102,6 +103,7 @@ export default function Paper1Simulator({
       if (!isMixedYears && questions.length > 0) {
         const correctSoFar = questions.reduce((acc, item) => (nextAnswers[item.id]?.toUpperCase() === item.static_correct_answer.toUpperCase() ? acc + 1 : acc), 0);
         recordSubjectScore(subjectName, Math.round((correctSoFar / questions.length) * 100));
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('gce_mastery_updated'));
       }
     }
   }
