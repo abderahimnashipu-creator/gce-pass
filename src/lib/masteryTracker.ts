@@ -1,4 +1,4 @@
-export interface MasteryStats {
+
 export interface MasteryStats {
   aGradeSubjects: string[];
   studyGroupWins: number;
