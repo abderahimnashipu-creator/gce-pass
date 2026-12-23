@@ -1,4 +1,3 @@
-
 export interface MasteryStats {
   aGradeSubjects: string[];
   studyGroupWins: number;
@@ -8,8 +7,8 @@ export interface MasteryStats {
   consecutiveMixedFails: number;
   openedSubjects?: string[];
   subjectMastery?: Record<string, number>;
+  paperScores?: Record<string, number>;
 }
-
 
 const STORAGE_KEY = 'gce_mastery_stats_v1';
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -25,6 +24,7 @@ export function getMasteryStats(): MasteryStats {
     consecutiveMixedFails: 0,
     openedSubjects: [],
     subjectMastery: {},
+    paperScores: {},
   };
   if (typeof window === 'undefined') return empty;
   try {
@@ -40,6 +40,7 @@ export function getMasteryStats(): MasteryStats {
       consecutiveMixedFails: Number(p.consecutiveMixedFails) || 0,
       openedSubjects: Array.isArray(p.openedSubjects) ? p.openedSubjects : [],
       subjectMastery: p.subjectMastery && typeof p.subjectMastery === 'object' ? p.subjectMastery : {},
+      paperScores: p.paperScores && typeof p.paperScores === 'object' ? p.paperScores : {},
     };
     const baseDone = stats.aGradeSubjects.length >= 3 && stats.studyGroupWins >= 1 && stats.studyGroupSessions >= 2;
     if (baseDone && !stats.relockReason && stats.lastActiveAt > 0 && Date.now() - stats.lastActiveAt > SEVEN_DAYS_MS) {
@@ -56,32 +57,43 @@ function saveStats(stats: MasteryStats) {
   if (typeof window === 'undefined') return;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
 }
+
+function recomputeSubjectAvg(stats: MasteryStats, cleanSubj: string) {
+  const prefix = `${cleanSubj}::`;
+  const yearVals = Object.entries(stats.paperScores || {})
+    .filter(([k]) => k.startsWith(prefix))
+    .map(([, v]) => v);
+  if (yearVals.length > 0) {
+    stats.subjectMastery![cleanSubj] = Math.round(yearVals.reduce((a, b) => a + b, 0) / yearVals.length);
+  }
+}
 export function recordSubjectOpened(subjectName: string) {
   if (typeof window === 'undefined') return;
   const clean = (subjectName || '').trim();
   if (!clean) return;
   const stats = getMasteryStats();
-  if (!stats.openedSubjects.includes(clean)) {
-    stats.openedSubjects.push(clean);
-  }
-  if (typeof stats.subjectMastery[clean] !== 'number') {
-    stats.subjectMastery[clean] = 0;
-  }
+  if (!stats.openedSubjects) stats.openedSubjects = [];
+  if (!stats.subjectMastery) stats.subjectMastery = {};
+  if (!stats.openedSubjects.includes(clean)) stats.openedSubjects.push(clean);
+  if (typeof stats.subjectMastery[clean] !== 'number') stats.subjectMastery[clean] = 0;
   stats.lastActiveAt = Date.now();
   saveStats(stats);
 }
 
-export function recordSubjectScore(subjectName: string, percentage: number) {
+export function recordSubjectScore(subjectName: string, percentage: number, year?: string | number) {
   if (typeof window === 'undefined') return;
   const clean = (subjectName || '').trim();
   if (!clean) return;
   const stats = getMasteryStats();
-  if (!stats.openedSubjects.includes(clean)) {
-    stats.openedSubjects.push(clean);
-  }
+  if (!stats.openedSubjects) stats.openedSubjects = [];
+  if (!stats.subjectMastery) stats.subjectMastery = {};
+  if (!stats.paperScores) stats.paperScores = {};
+  if (!stats.openedSubjects.includes(clean)) stats.openedSubjects.push(clean);
+
   const clamped = Math.max(0, Math.min(100, Math.round(percentage)));
-  const prev = stats.subjectMastery[clean] ?? 0;
-  stats.subjectMastery[clean] = Math.max(prev, clamped);
+  const yearKey = year ? `${clean}::${String(year)}` : `${clean}::default`;
+  stats.paperScores[yearKey] = Math.max(stats.paperScores[yearKey] ?? 0, clamped);
+  recomputeSubjectAvg(stats, clean);
   stats.lastActiveAt = Date.now();
   saveStats(stats);
 }
@@ -90,10 +102,12 @@ export function getOverallMastery(extraSubjects: string[] = []): {
   overallPct: number;
   countedSubjects: number;
   subjectMap: Record<string, number>;
+  paperMap: Record<string, number>;
 } {
   const stats = getMasteryStats();
-  const merged = new Set<string>([...stats.openedSubjects, ...extraSubjects.map((s) => s.trim()).filter(Boolean)]);
-  const subjectMap: Record<string, number> = { ...stats.subjectMastery };
+  const opened = stats.openedSubjects || [];
+  const merged = new Set<string>([...opened, ...extraSubjects.map((s) => s.trim()).filter(Boolean)]);
+  const subjectMap: Record<string, number> = { ...(stats.subjectMastery || {}) };
   merged.forEach((subj) => {
     if (typeof subjectMap[subj] !== 'number') {
       subjectMap[subj] = stats.aGradeSubjects.includes(subj) ? 85 : 0;
@@ -105,12 +119,15 @@ export function getOverallMastery(extraSubjects: string[] = []): {
     .slice(0, MAX_GCE_SUBJECTS);
   const countedSubjects = allScores.length;
   const overallPct = countedSubjects > 0 ? Math.round(allScores.reduce((sum, v) => sum + v, 0) / countedSubjects) : 0;
-  return { overallPct, countedSubjects, subjectMap };
+  return { overallPct, countedSubjects, subjectMap, paperMap: stats.paperScores || {} };
 }
 
-export function recordTimedExamResult(subjectName: string, grade: string, isMixedYears = false, percentage?: number) {
+export function recordTimedExamResult(subjectName: string, grade: string, isMixedYears = false, percentage?: number, year?: string | number) {
   if (typeof window === 'undefined') return;
   const stats = getMasteryStats();
+  if (!stats.openedSubjects) stats.openedSubjects = [];
+  if (!stats.subjectMastery) stats.subjectMastery = {};
+  if (!stats.paperScores) stats.paperScores = {};
   stats.lastActiveAt = Date.now();
   const isAGrade = grade === 'A';
   const isPassCOrAbove = grade === 'A' || grade === 'B' || grade === 'C';
@@ -120,7 +137,9 @@ export function recordTimedExamResult(subjectName: string, grade: string, isMixe
     if (!stats.openedSubjects.includes(clean)) stats.openedSubjects.push(clean);
     if (typeof percentage === 'number') {
       const clamped = Math.max(0, Math.min(100, Math.round(percentage)));
-      stats.subjectMastery[clean] = Math.max(stats.subjectMastery[clean] ?? 0, clamped);
+      const yearKey = year ? `${clean}::${String(year)}` : `${clean}::default`;
+      stats.paperScores[yearKey] = Math.max(stats.paperScores[yearKey] ?? 0, clamped);
+      recomputeSubjectAvg(stats, clean);
     }
   }
 
