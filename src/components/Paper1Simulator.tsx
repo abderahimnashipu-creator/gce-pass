@@ -5,7 +5,7 @@ import MathText from './MathText';
 import ScorecardShare from './ScorecardShare';
 import { Clock, CheckCircle, XCircle, RotateCcw, Award, Share2, Volume2 } from 'lucide-react';
 import { saveMistakes } from '@/lib/mistakeBank';
-import { recordTimedExamResult } from '@/lib/masteryTracker';
+import { recordTimedExamResult, recordSubjectScore } from '@/lib/masteryTracker';
 
 export interface QuestionItem {
   id: string;
@@ -79,7 +79,7 @@ export default function Paper1Simulator({
       const correctCount = questions.reduce((acc, q) => (answers[q.id]?.toUpperCase() === q.static_correct_answer.toUpperCase() ? acc + 1 : acc), 0);
       const pct = Math.round((correctCount / questions.length) * 100);
       const { letter } = getGceGradeInfo(pct);
-      recordTimedExamResult(subjectName, letter, isMixedYears);
+      recordTimedExamResult(subjectName, letter, isMixedYears, pct);
       if (onExamCompleted) onExamCompleted();
     }
   }
@@ -90,17 +90,22 @@ export default function Paper1Simulator({
     const timer = setInterval(() => setSecondsLeft((s) => s - 1), 1000);
     return () => clearInterval(timer);
   }, [mode, submitted, secondsLeft]);
-    function handleSelect(qId: string, opt: string) {
+
+  function handleSelect(qId: string, opt: string) {
     if (mode === 'exam' && submitted) return;
     if (mode === 'practice' && answers[qId]) return;
-    setAnswers((prev) => ({ ...prev, [qId]: opt }));
+    const nextAnswers = { ...answers, [qId]: opt };
+    setAnswers(nextAnswers);
     if (mode === 'practice') {
       const q = questions.find((item) => item.id === qId);
       if (q && opt.toUpperCase() !== q.static_correct_answer.toUpperCase()) saveMistakes([toMistakeItem(q)]);
+      if (!isMixedYears && questions.length > 0) {
+        const correctSoFar = questions.reduce((acc, item) => (nextAnswers[item.id]?.toUpperCase() === item.static_correct_answer.toUpperCase() ? acc + 1 : acc), 0);
+        recordSubjectScore(subjectName, Math.round((correctSoFar / questions.length) * 100));
+      }
     }
   }
-
-  function resetTest(newMode: 'practice' | 'exam') {
+    function resetTest(newMode: 'practice' | 'exam') {
     setMode(newMode);
     setAnswers({});
     setSubmitted(false);
@@ -125,7 +130,7 @@ export default function Paper1Simulator({
   const secs = secondsLeft % 60;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-24">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 border border-slate-800 p-4">
         <div className="flex gap-2">
           <button onClick={() => resetTest('practice')} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${mode === 'practice' ? 'bg-green-600 text-white' : 'bg-slate-800 text-slate-300'}`}>Practice Mode</button>
@@ -141,7 +146,8 @@ export default function Paper1Simulator({
           <RotateCcw className="w-3.5 h-3.5" /> Reset
         </button>
       </div>
-            {mode === 'exam' && submitted && (
+
+      {mode === 'exam' && submitted && (
         <div className={`rounded-2xl border p-5 text-center space-y-3 ${gceInfo.bannerStyle}`}>
           <div className="text-xs uppercase tracking-wider text-slate-300 font-semibold">Exam Completed</div>
           <div className="text-3xl font-extrabold text-white">{score} / {questions.length} ({percentage}%)</div>
