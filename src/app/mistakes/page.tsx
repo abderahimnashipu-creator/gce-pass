@@ -16,6 +16,9 @@ export default function MistakeBankPage() {
   const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [phoneNumber, setPhoneNumber] = useState<string>('');
+  const [drillActive, setDrillActive] = useState<boolean>(false);
+  const [secondsLeft, setSecondsLeft] = useState<number>(300);
+  const [drillCompleted, setDrillCompleted] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -25,6 +28,11 @@ export default function MistakeBankPage() {
         if (parsedUser?.phone_number) setPhoneNumber(String(parsedUser.phone_number));
       }
       setMistakes(getMistakes());
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('drill') === '5min') {
+        setDrillActive(true);
+        setSecondsLeft(300);
+      }
     } catch {
       try {
         localStorage.removeItem('gce_pass_mistake_bank_v1');
@@ -32,6 +40,37 @@ export default function MistakeBankPage() {
       setMistakes([]);
     }
   }, []);
+
+  useEffect(() => {
+    if (!drillActive || drillCompleted) return;
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          setDrillCompleted(true);
+          try {
+            const today = new Date().toISOString().slice(0, 10);
+            const lastDay = localStorage.getItem('gce_last_study_day');
+            const savedStreak = Number(localStorage.getItem('gce_study_streak') || '1');
+            if (lastDay !== today) {
+              const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+              const nextStreak = lastDay === yesterday ? savedStreak + 1 : 1;
+              localStorage.setItem('gce_last_study_day', today);
+              localStorage.setItem('gce_study_streak', String(nextStreak));
+            }
+          } catch {}
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [drillActive, drillCompleted]);
+    const formatClock = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
 
   const subjects = ['All', ...Array.from(new Set(mistakes.map((m) => String(m.subjectName || 'General'))))];
 
@@ -63,10 +102,11 @@ export default function MistakeBankPage() {
     setMistakes(updated);
     setSelectedSubject('All');
   };
-    return (
+
+  return (
     <SubscriptionGuard>
       <AntiPiracyWrapper phoneNumber={phoneNumber}>
-        <div className="min-h-screen bg-slate-950 text-slate-100 pb-12">
+        <div className="min-h-screen bg-slate-950 text-slate-100 pb-28">
           <header className="bg-slate-900 border-b border-slate-800 px-4 py-4">
             <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
               <div>
@@ -75,16 +115,45 @@ export default function MistakeBankPage() {
                   {mistakes.length} saved {mistakes.length === 1 ? 'question' : 'questions'} • Works offline
                 </p>
               </div>
-              <Link
-                href="/dashboard"
-                className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200"
-              >
-                ← Dashboard
-              </Link>
+              <div className="flex items-center gap-2">
+                {!drillActive && mistakes.length > 0 && (
+                  <button
+                    onClick={() => { setDrillActive(true); setDrillCompleted(false); setSecondsLeft(300); }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-extrabold shadow"
+                  >
+                    ⚡ Start 5-Min Drill
+                  </button>
+                )}
+                <Link
+                  href="/dashboard"
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200"
+                >
+                  ← Dashboard
+                </Link>
+              </div>
             </div>
           </header>
+                    <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+            {drillActive && !drillCompleted && (
+              <div className="sticky top-2 z-20 flex items-center justify-between rounded-xl border border-amber-400/50 bg-slate-900/95 px-4 py-2.5 shadow-lg backdrop-blur">
+                <span className="text-xs font-bold text-amber-300">⚡ Daily 5-Min Drill in Progress</span>
+                <span className="rounded-lg bg-amber-400 px-2.5 py-1 font-mono text-xs font-extrabold text-slate-950">
+                  {formatClock(secondsLeft)}
+                </span>
+              </div>
+            )}
 
-          <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+            {drillCompleted && (
+              <div className="rounded-xl border border-emerald-400/60 bg-emerald-950/90 p-3.5 shadow-lg space-y-1">
+                <p className="text-sm font-extrabold text-emerald-300">
+                  🎉 Congratulations! You completed your 5 mins daily and earned your streak for today!
+                </p>
+                <p className="text-xs text-emerald-100/90">
+                  Your daily streak is locked in 🔥 — feel free to keep practicing as many questions as you want.
+                </p>
+              </div>
+            )}
+
             {subjects.length > 1 && (
               <div className="flex flex-wrap items-center gap-2">
                 {subjects.map((subj) => {
@@ -203,5 +272,4 @@ export default function MistakeBankPage() {
       </AntiPiracyWrapper>
     </SubscriptionGuard>
   );
-      }
-                  
+}
