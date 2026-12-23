@@ -1,13 +1,15 @@
 export interface MasteryStats {
+export interface MasteryStats {
   aGradeSubjects: string[];
   studyGroupWins: number;
   studyGroupSessions: number;
   lastActiveAt: number;
   relockReason: 'inactive' | 'low_grades' | null;
   consecutiveMixedFails: number;
-  openedSubjects: string[];
-  subjectMastery: Record<string, number>;
+  openedSubjects?: string[];
+  subjectMastery?: Record<string, number>;
 }
+
 
 const STORAGE_KEY = 'gce_mastery_stats_v1';
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
