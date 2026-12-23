@@ -41,15 +41,15 @@ export default function StudentDashboard() {
     }
     window.location.href = 'whatsapp://send?text=' + encodeURIComponent(text);
   }
-    useEffect(() => {
+
+  useEffect(() => {
     setMistakeCount(getMistakes().length);
     const raw = localStorage.getItem('gce_user');
     if (!raw) { router.replace('/'); return; }
     const parsed = JSON.parse(raw);
     setUser(parsed);
     setExpired(parsed.role !== 'admin' && !isSubscriptionActive(parsed.subscription_expires_at));
-
-    fetch('/api/verify-user', {
+        fetch('/api/verify-user', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: parsed.id }),
@@ -115,7 +115,7 @@ export default function StudentDashboard() {
         />
       )}
 
-      <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+      <div className="max-w-3xl mx-auto px-4 pt-6 pb-28 space-y-6">
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900 border border-slate-800 p-4">
           <div>
             <h1 className="font-extrabold text-base text-white">GCE Pass Cameroon</h1>
@@ -194,7 +194,7 @@ export default function StudentDashboard() {
 
         {!loading && activePaper && questions.length > 0 && (
           Number(activePaper.paper_number) === 1
-            ? <Paper1Simulator questions={questions} durationMinutes={activePaper.duration_minutes || 90} subjectName={activePaper.subject_name || 'General Practice'} />
+            ? <Paper1Simulator questions={questions} durationMinutes={activePaper.duration_minutes || 90} subjectName={activePaper.subject_name || 'General Practice'} paperYear={activePaper.year} />
             : <StructuredPaperViewer questions={questions} />
         )}
       </div>
