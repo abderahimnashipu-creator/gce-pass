@@ -43,12 +43,14 @@ export default function Paper1Simulator({
   questions,
   durationMinutes = 90,
   subjectName = 'General Practice',
+  paperYear,
   isMixedYears = false,
   onExamCompleted,
 }: {
   questions: QuestionItem[];
   durationMinutes?: number;
   subjectName?: string;
+  paperYear?: string | number;
   isMixedYears?: boolean;
   onExamCompleted?: () => void;
 }) {
@@ -79,7 +81,7 @@ export default function Paper1Simulator({
       const correctCount = questions.reduce((acc, q) => (answers[q.id]?.toUpperCase() === q.static_correct_answer.toUpperCase() ? acc + 1 : acc), 0);
       const pct = Math.round((correctCount / questions.length) * 100);
       const { letter } = getGceGradeInfo(pct);
-      recordTimedExamResult(subjectName, letter, isMixedYears, pct);
+      recordTimedExamResult(subjectName, letter, isMixedYears, pct, paperYear);
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('gce_mastery_updated'));
       if (onExamCompleted) onExamCompleted();
     }
@@ -102,7 +104,7 @@ export default function Paper1Simulator({
       if (q && opt.toUpperCase() !== q.static_correct_answer.toUpperCase()) saveMistakes([toMistakeItem(q)]);
       if (!isMixedYears && questions.length > 0) {
         const correctSoFar = questions.reduce((acc, item) => (nextAnswers[item.id]?.toUpperCase() === item.static_correct_answer.toUpperCase() ? acc + 1 : acc), 0);
-        recordSubjectScore(subjectName, Math.round((correctSoFar / questions.length) * 100));
+        recordSubjectScore(subjectName, Math.round((correctSoFar / questions.length) * 100), paperYear);
         if (typeof window !== 'undefined') window.dispatchEvent(new Event('gce_mastery_updated'));
       }
     }
