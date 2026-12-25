@@ -126,10 +126,17 @@ export default function StudentDashboard() {
           <div className="flex flex-wrap items-center gap-2">
             {user.role === 'admin' && (
               <button onClick={() => router.push('/admin/upload')} className="flex items-center gap-1 rounded-xl bg-green-600 px-3 py-1.5 text-xs font-bold text-white">
-                <Upload className="w-3.5 h-3.5" /> Admin Upload
+                                <Upload className="w-3.5 h-3.5" /> Admin Upload
+              </button>
+              <button
+                onClick={() => router.push('/classroom/admin')}
+                className="flex items-center gap-1 rounded-xl bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950"
+              >
+                🧪 Classroom
               </button>
             )}
             <button onClick={() => router.push('/group-battle')} className="flex items-center gap-1 rounded-xl bg-teal-600 hover:bg-teal-500 px-3 py-1.5 text-xs font-bold text-white">
+
               <Trophy className="w-3.5 h-3.5" /> Study Group
             </button>
             <button onClick={() => router.push('/teacher')} className="flex items-center gap-1 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-bold text-white">
