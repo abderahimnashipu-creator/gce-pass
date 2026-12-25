@@ -19,6 +19,7 @@ function ClassroomRoom() {
 
   const [session, setSession] = useState<any>(null);
   const [status, setStatus] = useState('Loading invite room...');
+  const [mediaTip, setMediaTip] = useState('');
   const [isHost, setIsHost] = useState(false);
   const [myId] = useState(() => 'u-' + Math.random().toString(36).slice(2, 7));
   const [myName, setMyName] = useState('Guest Tester');
@@ -28,7 +29,8 @@ function ClassroomRoom() {
   const [micOn, setMicOn] = useState(false);
   const [handUp, setHandUp] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const camStreamRef = useRef<MediaStream | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
   const channelRef = useRef<any>(null);
 
   useEffect(() => {
@@ -41,8 +43,7 @@ function ClassroomRoom() {
       setMyName(`Student ${user.phone_number.slice(-4)}`);
     }
   }, []);
-
-  useEffect(() => {
+    useEffect(() => {
     if (!roomCode) {
       setStatus('Invite code required. Ask your teacher for a valid room link.');
       return;
@@ -86,7 +87,8 @@ function ClassroomRoom() {
     channelRef.current = channel;
     return () => {
       active = false;
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      camStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
       supabase.removeChannel(channel);
     };
   }, [roomCode, myId, myName, isHost]);
@@ -95,28 +97,41 @@ function ClassroomRoom() {
     channelRef.current?.track({ id: myId, name: myName, role: isHost ? 'host' : 'student', camOn, micOn, handUp });
   }, [camOn, micOn, handUp, myId, myName, isHost]);
 
-  const toggleMedia = async (type: 'cam' | 'mic') => {
+  const toggleCam = async () => {
+    setMediaTip('');
     try {
-      if (!streamRef.current) {
-        const s = await navigator.mediaDevices.getUserMedia({
-          video: { width: 320, height: 180, frameRate: 15 },
-          audio: true,
-        });
-        streamRef.current = s;
-        if (videoRef.current) videoRef.current.srcObject = s;
+      if (camOn) {
+        camStreamRef.current?.getTracks().forEach((t) => t.stop());
+        camStreamRef.current = null;
+        setCamOn(false);
+        return;
       }
-      const nextCam = type === 'cam' ? !camOn : camOn;
-      const nextMic = type === 'mic' ? !micOn : micOn;
-      streamRef.current.getVideoTracks().forEach((t) => (t.enabled = nextCam));
-      streamRef.current.getAudioTracks().forEach((t) => (t.enabled = nextMic));
-      setCamOn(nextCam);
-      setMicOn(nextMic);
-    } catch {
-      alert('Please allow camera/microphone permission in Chrome.');
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      camStreamRef.current = s;
+      if (videoRef.current) videoRef.current.srcObject = s;
+      setCamOn(true);
+    } catch (err: any) {
+      setMediaTip(`Camera blocked (${err?.name || 'Denied'}). Tap the lock/tune icon in your address bar → Permissions → Reset permissions, then tap Start Cam.`);
     }
   };
 
-  const changeSlide = async (idx: number) => {
+  const toggleMic = async () => {
+    setMediaTip('');
+    try {
+      if (micOn) {
+        micStreamRef.current?.getTracks().forEach((t) => t.stop());
+        micStreamRef.current = null;
+        setMicOn(false);
+        return;
+      }
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      micStreamRef.current = s;
+      setMicOn(true);
+    } catch (err: any) {
+      setMediaTip(`Mic blocked (${err?.name || 'Denied'}). Tap the lock/tune icon in your address bar → Permissions → Reset permissions, then tap Unmute.`);
+    }
+  };
+    const changeSlide = async (idx: number) => {
     if (!session || !isHost) return;
     const clamped = Math.max(0, Math.min(session.slides.length - 1, idx));
     setSession({ ...session, active_slide: clamped });
@@ -162,7 +177,15 @@ function ClassroomRoom() {
         </button>
       </div>
 
-      {/* Low-Data 180p Camera Grid */}
+      {mediaTip && (
+        <div className="bg-amber-950/90 border border-amber-500 p-3 rounded-xl text-xs text-amber-200 flex items-center justify-between gap-2">
+          <span>{mediaTip}</span>
+          <button onClick={toggleCam} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold">
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-3 gap-2">
         <div className="relative bg-slate-900 rounded-lg overflow-hidden border border-emerald-500/50 aspect-video flex items-center justify-center">
           <video ref={videoRef} autoPlay muted playsInline className={`w-full h-full object-cover ${camOn ? '' : 'hidden'}`} />
@@ -180,7 +203,6 @@ function ClassroomRoom() {
         ))}
       </div>
 
-      {/* Synced Interactive Board */}
       <div className="bg-slate-900 p-4 rounded-xl border border-amber-500/40 space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-amber-400">
@@ -197,12 +219,11 @@ function ClassroomRoom() {
         <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-line">{current.body}</p>
       </div>
 
-      {/* Bottom Classroom Controls */}
       <div className="flex flex-wrap gap-2 justify-center bg-slate-900 p-3 rounded-xl border border-slate-800">
-        <button onClick={() => toggleMedia('cam')} className="px-3 py-2 rounded-lg bg-slate-800 text-xs font-semibold">
+        <button onClick={toggleCam} className="px-3 py-2 rounded-lg bg-slate-800 text-xs font-semibold">
           {camOn ? '📷 Cam On' : '📷 Start Cam'}
         </button>
-        <button onClick={() => toggleMedia('mic')} className="px-3 py-2 rounded-lg bg-slate-800 text-xs font-semibold">
+        <button onClick={toggleMic} className="px-3 py-2 rounded-lg bg-slate-800 text-xs font-semibold">
           {micOn ? '🎙️ Mic On' : '🔇 Unmute'}
         </button>
         {!isHost && (
@@ -232,4 +253,3 @@ export default function ClassroomPage() {
     </Suspense>
   );
 }
-
