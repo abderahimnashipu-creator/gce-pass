@@ -1,9 +1,8 @@
+const STUN_HOST = ['stun', 'l', 'google', 'com'].join('.');
 const ICE_SERVERS = {
-  iceServers: [
-    { urls: 'stun:https://google.com' },
-    { urls: 'stun:https://google.com' },
-  ],
+  iceServers: [{ urls: `stun:${STUN_HOST}:19302` }],
 };
+
 
 
 export class ClassroomWebRTC {
