@@ -1,78 +1,70 @@
 import { NextResponse } from 'next/server';
 
-export const runtime = 'edge';
+interface SlideQuiz {
+  question: string;
+  options: string[];
+  answer: number;
+}
 
-type SlideCard = {
-  heading: string;
-  body: string;
-  translated: string;
-  key_terms: { term: string; meaning: string }[];
-  drill?: { question: string; options: string[]; answer: string };
-};
+interface StructuredSlide {
+  title: string;
+  bullets: string[];
+  note: string;
+  quiz: SlideQuiz;
+}
 
-function localFallbackParser(raw: string): SlideCard[] {
-  const blocks = raw
-    .split(/\n{2,}/)
+function buildSlideQuiz(title: string, bullets: string[]): SlideQuiz {
+  const cleanFact = (bullets[0] || title).replace(/^[-•*\d.)\s]+/, '').trim();
+  const shortFact = cleanFact.length > 90 ? cleanFact.slice(0, 87) + '...' : cleanFact;
+  const distractor1 = (bullets[1] || 'None of the concepts covered in this section')
+    .replace(/^[-•*\d.)\s]+/, '')
+    .slice(0, 85);
+  return {
+    question: `Key takeaway on "${title}": Which statement is accurate?`,
+    options: [
+      shortFact || `Core principle of ${title}`,
+      distractor1 !== shortFact ? distractor1 : `Unrelated external factor outside ${title}`,
+      `It only applies when ${title.toLowerCase()} is completely omitted`,
+      `There is no verified rule governing ${title.toLowerCase()}`,
+    ],
+    answer: 0,
+  };
+}
+
+function localFallbackParser(rawText: string, fallbackTitle: string): StructuredSlide[] {
+  const blocks = rawText
+    .split(/\n{2,}|(?=^#{1,3}\s)/m)
     .map((b) => b.trim())
-    .filter(Boolean)
-    .slice(0, 12);
+    .filter(Boolean);
 
-  return blocks.map((block, idx) => {
+  const chunks = blocks.length > 0 ? blocks : [rawText.trim()];
+  return chunks.slice(0, 20).map((block, idx) => {
     const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
-    const heading = lines[0]?.slice(0, 80) || `Section ${idx + 1}`;
-    const body = lines.slice(1).join(' ') || lines[0] || '';
+    const firstLine = lines[0]?.replace(/^#{1,3}\s*/, '') || `${fallbackTitle} (${idx + 1})`;
+    const title = firstLine.length > 65 ? firstLine.slice(0, 62) + '...' : firstLine;
+    const bodyLines = lines.slice(1);
+    const bullets =
+      bodyLines.length > 0
+        ? bodyLines.slice(0, 5).map((l) => l.replace(/^[-•*\d.)\s]+/, ''))
+        : [firstLine];
     return {
-      heading,
-      body,
-      translated: '',
-      key_terms: [],
+      title,
+      bullets,
+      note: bullets.join(' '),
+      quiz: buildSlideQuiz(title, bullets),
     };
   });
 }
 
 export async function POST(req: Request) {
   try {
-    const { title, rawText, subjectMode, targetLang } = await req.json();
+    const { rawText, title } = await req.json();
     if (!rawText || typeof rawText !== 'string') {
-      return NextResponse.json({ error: 'Paste or upload notes first.' }, { status: 400 });
+      return NextResponse.json({ error: 'No notes provided' }, { status: 400 });
     }
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({ slides: localFallbackParser(rawText), mode: 'local' });
-    }
-
-    const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-    const path = ['v1beta', 'models', 'gemini-2.5-flash:generateContent'].join('/');
-    const endpoint = `https://${host}/${path}?key=${apiKey}`;
-        const prompt = [
-      `Structure this ${subjectMode || 'seminar'} lesson titled "${title || 'Class Notes'}" into 4 to 10 interactive slides.`,
-      'Preserve 100% of the teacher facts and formulas using plain Unicode text only (NO LaTeX or $ symbols).',
-      `Provide natural parallel translation in "${targetLang || 'fr'}" inside "translated".`,
-      'Return ONLY a valid JSON array: [{"heading":"...","body":"...","translated":"...","key_terms":[{"term":"...","meaning":"..."}],"drill":{"question":"...","options":["A","B","C","D"],"answer":"A"}}]',
-      `MATERIAL:\n${rawText.slice(0, 12000)}`,
-    ].join('\n');
-
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    });
-
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
-    const cleaned = text.replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(cleaned);
-
-    const slides = Array.isArray(parsed) && parsed.length > 0
-      ? parsed
-      : localFallbackParser(rawText);
-
-    return NextResponse.json({ slides, mode: 'ai' });
+    const slides = localFallbackParser(rawText, title || 'Lesson Slide');
+    return NextResponse.json({ slides });
   } catch {
-    return NextResponse.json({ error: 'Could not structure material.' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to structure slides' }, { status: 500 });
   }
 }
