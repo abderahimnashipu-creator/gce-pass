@@ -15,11 +15,12 @@ type Peer = { id: string; name: string; role: string; camOn: boolean; micOn: boo
 function ClassroomRoom() {
   const router = useRouter();
   const params = useSearchParams();
-  const roomCode = (params.get('room') || '').toUpperCase();
+  const urlRoom = (params.get('room') || '').toUpperCase();
+  const [roomCode, setRoomCode] = useState(urlRoom);
 
   const [session, setSession] = useState<any>(null);
   const [status, setStatus] = useState('Loading invite room...');
-  const [mediaTip, setMediaTip] = useState('');
+  const [mediaBlocked, setMediaBlocked] = useState(false);
   const [isHost, setIsHost] = useState(false);
   const [myId] = useState(() => 'u-' + Math.random().toString(36).slice(2, 7));
   const [myName, setMyName] = useState('Guest Tester');
@@ -34,6 +35,13 @@ function ClassroomRoom() {
   const channelRef = useRef<any>(null);
 
   useEffect(() => {
+    if (urlRoom) {
+      localStorage.setItem('gce_pending_room', urlRoom);
+      setRoomCode(urlRoom);
+    } else {
+      const saved = localStorage.getItem('gce_pending_room') || '';
+      if (saved) setRoomCode(saved);
+    }
     const raw = localStorage.getItem('gce_user');
     const user = raw ? JSON.parse(raw) : null;
     if (user?.role === 'admin') {
@@ -42,7 +50,7 @@ function ClassroomRoom() {
     } else if (user?.phone_number) {
       setMyName(`Student ${user.phone_number.slice(-4)}`);
     }
-  }, []);
+  }, [urlRoom]);
     useEffect(() => {
     if (!roomCode) {
       setStatus('Invite code required. Ask your teacher for a valid room link.');
@@ -97,8 +105,13 @@ function ClassroomRoom() {
     channelRef.current?.track({ id: myId, name: myName, role: isHost ? 'host' : 'student', camOn, micOn, handUp });
   }, [camOn, micOn, handUp, myId, myName, isHost]);
 
-  const toggleCam = async () => {
-    setMediaTip('');
+  const openInChrome = () => {
+    if (typeof window === 'undefined') return;
+    const hostPath = window.location.host + window.location.pathname + `?room=${roomCode}`;
+    window.location.href = `intent://${hostPath}#Intent;scheme=https;package=com.android.chrome;end`;
+  };
+    const toggleCam = async () => {
+    setMediaBlocked(false);
     try {
       if (camOn) {
         camStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -110,13 +123,13 @@ function ClassroomRoom() {
       camStreamRef.current = s;
       if (videoRef.current) videoRef.current.srcObject = s;
       setCamOn(true);
-    } catch (err: any) {
-      setMediaTip(`Camera blocked (${err?.name || 'Denied'}). Tap the lock/tune icon in your address bar → Permissions → Reset permissions, then tap Start Cam.`);
+    } catch {
+      setMediaBlocked(true);
     }
   };
 
   const toggleMic = async () => {
-    setMediaTip('');
+    setMediaBlocked(false);
     try {
       if (micOn) {
         micStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -127,11 +140,12 @@ function ClassroomRoom() {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       micStreamRef.current = s;
       setMicOn(true);
-    } catch (err: any) {
-      setMediaTip(`Mic blocked (${err?.name || 'Denied'}). Tap the lock/tune icon in your address bar → Permissions → Reset permissions, then tap Unmute.`);
+    } catch {
+      setMediaBlocked(true);
     }
   };
-    const changeSlide = async (idx: number) => {
+
+  const changeSlide = async (idx: number) => {
     if (!session || !isHost) return;
     const clamped = Math.max(0, Math.min(session.slides.length - 1, idx));
     setSession({ ...session, active_slide: clamped });
@@ -164,8 +178,7 @@ function ClassroomRoom() {
 
   const slides: Slide[] = session.slides || [];
   const current = slides[session.active_slide] || { heading: 'Welcome', body: 'Waiting for teacher...' };
-
-  return (
+    return (
     <main className="min-h-screen bg-slate-950 text-white p-3 pb-28 max-w-2xl mx-auto space-y-3">
       <div className="flex items-center justify-between bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
         <div>
@@ -177,11 +190,11 @@ function ClassroomRoom() {
         </button>
       </div>
 
-      {mediaTip && (
+      {mediaBlocked && (
         <div className="bg-amber-950/90 border border-amber-500 p-3 rounded-xl text-xs text-amber-200 flex items-center justify-between gap-2">
-          <span>{mediaTip}</span>
-          <button onClick={toggleCam} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold">
-            Retry
+          <span>In-app browser blocked camera/mic. Open in Chrome for 1-tap camera access:</span>
+          <button onClick={openInChrome} className="shrink-0 px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold">
+            🌐 Open Chrome
           </button>
         </div>
       )}
