@@ -19,18 +19,35 @@ async function unzipNative(buffer: ArrayBuffer): Promise<Record<string, Uint8Arr
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   const files: Record<string, Uint8Array> = {};
-  let offset = 0;
 
-  while (offset + 30 <= bytes.length) {
-    if (view.getUint32(offset, true) !== 0x04034b50) break;
-    const method = view.getUint16(offset + 8, true);
-    const compSize = view.getUint32(offset + 18, true);
-    const nameLen = view.getUint16(offset + 26, true);
-    const extraLen = view.getUint16(offset + 28, true);
-    const name = new TextDecoder().decode(bytes.slice(offset + 30, offset + 30 + nameLen));
-    const dataStart = offset + 30 + nameLen + extraLen;
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd === -1) return files;
+
+  const cdEntries = view.getUint16(eocd + 10, true);
+  let cdOffset = view.getUint32(eocd + 16, true);
+  const decoder = new TextDecoder();
+
+  for (let i = 0; i < cdEntries && cdOffset + 46 <= bytes.length; i++) {
+    if (view.getUint32(cdOffset, true) !== 0x02014b50) break;
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+    const name = decoder.decode(bytes.slice(cdOffset + 46, cdOffset + 46 + nameLen));
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    const lNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const lExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
     const raw = bytes.slice(dataStart, dataStart + compSize);
-    offset = dataStart + compSize;
 
     if (method === 0) {
       files[name] = raw;
@@ -45,8 +62,8 @@ async function unzipNative(buffer: ArrayBuffer): Promise<Record<string, Uint8Arr
   }
   return files;
 }
-async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.82): Promise<string> {
-  return new Promise((resolve, reject) => {
+async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.82): Promise<string | undefined> {
+  return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
@@ -56,7 +73,7 @@ async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.
       canvas.width = Math.round(img.width * scale);
       canvas.height = Math.round(img.height * scale);
       const ctx = canvas.getContext('2d');
-      if (!ctx) return reject(new Error('No canvas context'));
+      if (!ctx) return resolve(undefined);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -64,7 +81,7 @@ async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Image decode failed'));
+      resolve(undefined);
     };
     img.src = url;
   });
@@ -102,13 +119,18 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
     const relPath = path.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
     if (files[relPath]) {
       const relDoc = parser.parseFromString(decoder.decode(files[relPath]), 'application/xml');
-      const imgRel = Array.from(relDoc.getElementsByTagName('Relationship')).find((r) =>
+      const imgRels = Array.from(relDoc.getElementsByTagName('Relationship')).filter((r) =>
         (r.getAttribute('Type') || '').endsWith('/image')
       );
-      const target = imgRel?.getAttribute('Target')?.replace('../', 'ppt/');
-      if (target && files[target]) {
-                image = await compressBlobToSharpWebP(new Blob([new Uint8Array(files[target]).buffer as ArrayBuffer]), 1600, 0.82);
-
+      for (const rel of imgRels) {
+        const target = rel.getAttribute('Target')?.replace('../', 'ppt/');
+        if (!target || !files[target] || !/\.(png|jpe?g|webp|gif)$/i.test(target)) continue;
+        const buf = new Uint8Array(files[target]).buffer as ArrayBuffer;
+        const compressed = await compressBlobToSharpWebP(new Blob([buf]), 1600, 0.82);
+        if (compressed) {
+          image = compressed;
+          break;
+        }
       }
     }
 
