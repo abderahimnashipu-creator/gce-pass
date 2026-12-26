@@ -14,6 +14,28 @@ const esc = (s: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+async function toWordSafeJpeg(dataUrl?: string): Promise<string> {
+  if (!dataUrl) return '';
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxW = 540;
+      const scale = img.width > maxW ? maxW / img.width : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return resolve('');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => resolve('');
+    img.src = dataUrl;
+  });
+}
+
 function triggerWordDownload(filename: string, bodyHtml: string) {
   const docHtml =
     '\uFEFF' +
@@ -21,8 +43,8 @@ function triggerWordDownload(filename: string, bodyHtml: string) {
     'xmlns:w="urn:schemas-microsoft-com:office:word" ' +
     'xmlns="http://w3.org">' +
     '<head><meta charset="utf-8"><title>' + esc(filename) + '</title>' +
-    '<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#111827;line-height:1.45;}' +
-    'table{border-collapse:collapse;width:100%;}th,td{vertical-align:top;}</style></head>' +
+    '<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#111827;line-height:1.5;}' +
+    'p{margin:0 0 8pt 0;}</style></head>' +
     '<body>' + bodyHtml + '</body></html>';
 
   const blob = new Blob([docHtml], { type: 'application/msword;charset=utf-8' });
@@ -35,42 +57,47 @@ function triggerWordDownload(filename: string, bodyHtml: string) {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
-export function downloadStudyPackDoc(opts: {
+export async function downloadStudyPackDoc(opts: {
   title: string;
   roomCode: string;
   teacherName: string;
   slides: ParsedSlide[];
 }) {
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  const slideBlocks = opts.slides
-    .map((s, idx) => {
-      const items = (s.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('');
-      return (
-        `<p><b>Slide ${idx + 1}: ${esc(s.title)}</b></p>` +
-        (items ? `<ul>${items}</ul>` : '<p><i>Visual slide — refer to class presentation.</i></p>') +
-        '<br/>'
-      );
-    })
-    .join('');
+  const slideParts: string[] = [];
 
-  const quizRows = opts.slides
+  for (let idx = 0; idx < opts.slides.length; idx++) {
+    const s = opts.slides[idx];
+    const imgs = s.images?.length ? s.images : s.image ? [s.image] : [];
+    const jpegTags: string[] = [];
+    for (const rawImg of imgs) {
+      const jpg = await toWordSafeJpeg(rawImg);
+      if (jpg) jpegTags.push(`<p><img src="${jpg}" width="460" /></p>`);
+    }
+    const bulletsHtml = (s.bullets || []).map((b) => `<p>&bull; ${esc(b)}</p>`).join('');
+    slideParts.push(
+      `<p><b>SLIDE ${idx + 1}: ${esc(s.title)}</b></p>` +
+      jpegTags.join('') +
+      (bulletsHtml || (!jpegTags.length ? '<p><i>[Visual slide — refer to class session]</i></p>' : '')) +
+      '<p>&nbsp;</p>'
+    );
+  }
+
+  const quizBlocks = opts.slides
     .filter((s) => s.quiz && s.quiz.options?.length)
     .map((s, idx) => {
       const q = s.quiz!;
       const ans = q.options[q.correctIndex] || q.options[0] || '';
-      return `<tr><td><b>${idx + 1}</b></td><td>${esc(q.question)}</td><td><b>${esc(ans)}</b></td></tr>`;
+      return `<p><b>Q${idx + 1}.</b> ${esc(q.question)}<br/><b>Answer:</b> ${esc(ans)}</p>`;
     })
     .join('');
 
   const html =
-    `<table border="1" cellpadding="10" cellspacing="0" bgcolor="#0F172A">` +
-    `<tr><td><font color="#FBBF24" size="4"><b>${esc(opts.title)}</b></font><br/>` +
-    `<font color="#E2E8F0" size="2">Salam Classroom Studio &bull; Room ${esc(opts.roomCode)} &bull; Instructor: ${esc(opts.teacherName)} &bull; ${esc(dateStr)}</font></td></tr></table><br/>` +
-    `<h3>Lecture Notes &amp; Key Concepts</h3>${slideBlocks}<hr/><br/>` +
-    `<h3>Revision Quiz &amp; Verified Answers</h3>` +
-    `<table border="1" cellpadding="7" cellspacing="0">` +
-    `<tr bgcolor="#E2E8F0"><th width="8%">#</th><th width="52%">Question</th><th width="40%">Verified Answer</th></tr>` +
-    `${quizRows || '<tr><td colspan="3">No quiz items recorded for this session.</td></tr>'}</table>`;
+    `<p><b>${esc(opts.title.toUpperCase())}</b><br/>` +
+    `Salam Classroom Studio &bull; Room ${esc(opts.roomCode)} &bull; Instructor: ${esc(opts.teacherName)} &bull; ${esc(dateStr)}</p>` +
+    `<hr/><p><b>LECTURE NOTES, DIAGRAMS &amp; KEY CONCEPTS</b></p><p>&nbsp;</p>` +
+    `${slideParts.join('')}<hr/><p><b>REVISION QUIZ &amp; VERIFIED ANSWERS</b></p><p>&nbsp;</p>` +
+    `${quizBlocks || '<p>No quiz items recorded for this session.</p>'}`;
 
   triggerWordDownload(`${opts.roomCode}_Study_Pack.doc`, html);
 }
@@ -85,19 +112,15 @@ export function downloadAttendanceRegisterDoc(opts: {
   const rows = opts.records
     .map(
       (r, idx) =>
-        `<tr><td>${idx + 1}</td><td><b>${esc(r.name)}</b></td><td>${esc(r.role)}</td>` +
-        `<td>${esc(r.joinedAt)}</td><td>${Math.max(1, r.durationMin)} min</td><td>Present</td></tr>`
+        `<p><b>${idx + 1}. ${esc(r.name)}</b> &mdash; Role: ${esc(r.role)} | Joined: ${esc(r.joinedAt)} | Duration: ${Math.max(1, r.durationMin)} min | Status: <b>PRESENT</b></p>`
     )
     .join('');
 
   const html =
-    `<table border="1" cellpadding="10" cellspacing="0" bgcolor="#0F172A">` +
-    `<tr><td><font color="#FBBF24" size="4"><b>OFFICIAL CLASS ATTENDANCE REGISTER</b></font><br/>` +
-    `<font color="#E2E8F0" size="2">${esc(opts.title)} &bull; Room ${esc(opts.roomCode)} &bull; ${esc(dateStr)}</font></td></tr></table><br/>` +
-    `<p><b>Lead Instructor:</b> ${esc(opts.teacherName)} &nbsp;|&nbsp; <b>Total Verified Participants:</b> ${opts.records.length}</p><br/>` +
-    `<table border="1" cellpadding="7" cellspacing="0">` +
-    `<tr bgcolor="#E2E8F0"><th width="7%">#</th><th width="33%">Participant Full Name</th><th width="16%">Role</th><th width="16%">Joined At</th><th width="14%">Duration</th><th width="14%">Status</th></tr>` +
-    `${rows || '<tr><td colspan="6">No participant records logged.</td></tr>'}</table><br/><br/>` +
+    `<p><b>OFFICIAL CLASS ATTENDANCE REGISTER</b><br/>` +
+    `Session: ${esc(opts.title)} &bull; Room: ${esc(opts.roomCode)} &bull; Date: ${esc(dateStr)}<br/>` +
+    `Lead Instructor: <b>${esc(opts.teacherName)}</b> &bull; Total Verified Participants: <b>${opts.records.length}</b></p><hr/><p>&nbsp;</p>` +
+    `${rows || '<p>No participant records logged.</p>'}<p>&nbsp;</p><hr/>` +
     `<p><b>Instructor Signature:</b> ___________________________ &nbsp;&nbsp;&nbsp; <b>Date:</b> ${esc(dateStr)}</p>`;
 
   triggerWordDownload(`${opts.roomCode}_Attendance_Register.doc`, html);
@@ -109,32 +132,88 @@ export function downloadCertificateDoc(opts: {
   teacherName: string;
   durationMin?: number;
 }) {
-  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const canvas = document.createElement('canvas');
+  canvas.width = 1400;
+  canvas.height = 980;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.fillStyle = '#090D16';
+  ctx.fillRect(0, 0, 1400, 980);
+
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(36, 36, 1328, 908);
+
+  ctx.strokeStyle = '#10B981';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(54, 54, 1292, 872);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#10B981';
+  ctx.font = 'bold 24px sans-serif';
+  ctx.fillText('SALAM CLASSROOM STUDIO  •  ACADEMIC & EXECUTIVE DIVISION', 700, 125);
+
+  ctx.fillStyle = '#FBBF24';
+  ctx.font = 'bold 58px sans-serif';
+  ctx.fillText('CERTIFICATE OF ATTENDANCE', 700, 205);
+
   const certId = `CERT-${opts.roomCode}-${new Date().getFullYear()}`;
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '22px monospace';
+  ctx.fillText(`VERIFICATION ID: ${certId}`, 700, 250);
+
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = '28px sans-serif';
+  ctx.fillText('This is to formally certify that', 700, 335);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 62px sans-serif';
+  ctx.fillText(opts.studentName.toUpperCase(), 700, 420);
+
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(320, 442);
+  ctx.lineTo(1080, 442);
+  ctx.stroke();
+
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '26px sans-serif';
+  ctx.fillText('has actively attended and completed the live interactive academic session on', 700, 505);
+
+  ctx.fillStyle = '#34D399';
+  ctx.font = 'bold 34px sans-serif';
+  const cleanTitle = opts.title.length > 58 ? opts.title.slice(0, 55) + '...' : opts.title;
+  ctx.fillText(`“${cleanTitle}”`, 700, 565);
+
+  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   const mins = Math.max(1, opts.durationMin || 15);
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(180, 620, 1040, 96);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(180, 620, 1040, 96);
 
-  const html =
-    `<table border="4" bordercolor="#0F172A" cellpadding="6" cellspacing="0" width="100%"><tr><td>` +
-    `<table border="1" bordercolor="#B45309" cellpadding="18" cellspacing="0" width="100%" bgcolor="#FFFDF7">` +
-    `<tr><td align="center">` +
-    `<p><font color="#B45309" size="2"><b>SALAM CLASSROOM STUDIO &bull; ACADEMIC &amp; EXECUTIVE TRAINING DIVISION</b></font></p>` +
-    `<p><font color="#0F172A" size="6"><b>CERTIFICATE OF ATTENDANCE</b></font></p>` +
-    `<p><font color="#475569" size="2">Document Verification ID: <b>${esc(certId)}</b></font></p>` +
-    `<hr width="60%"/><br/>` +
-    `<p><font color="#334155" size="3">This is to formally certify that</font></p>` +
-    `<p><font color="#0F172A" size="6"><b><u>&nbsp;&nbsp;${esc(opts.studentName)}&nbsp;&nbsp;</u></b></font></p><br/>` +
-    `<p><font color="#334155" size="3">has actively attended and completed the live interactive academic session on</font></p>` +
-    `<p><font color="#065F46" size="4"><b>&ldquo;${esc(opts.title)}&rdquo;</b></font></p><br/>` +
-    `<table border="1" bordercolor="#CBD5E1" cellpadding="7" cellspacing="0" width="85%" bgcolor="#FFFFFF">` +
-    `<tr bgcolor="#F1F5F9"><td align="center"><b>Session Date</b></td><td align="center"><b>Room Reference</b></td><td align="center"><b>Verified Duration</b></td></tr>` +
-    `<tr><td align="center">${esc(dateStr)}</td><td align="center">${esc(opts.roomCode)}</td><td align="center">${mins} Minutes</td></tr>` +
-    `</table><br/><br/>` +
-    `<table border="0" cellpadding="8" cellspacing="0" width="90%"><tr>` +
-    `<td width="50%" align="center"><b>${esc(opts.teacherName)}</b><br/>____________________________<br/><font size="2" color="#475569">Lead Instructor / Session Facilitator</font></td>` +
-    `<td width="50%" align="center"><b>Salam Classroom Registry</b><br/>____________________________<br/><font size="2" color="#475569">Verified Digital Attendance Record</font></td>` +
-    `</tr></table>` +
-    `</td></tr></table></td></tr></table>`;
+  ctx.fillStyle = '#FBBF24';
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillText(`DATE: ${dateStr}     |     ROOM: ${opts.roomCode}     |     DURATION: ${mins} MIN`, 700, 676);
 
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.fillText(opts.teacherName, 410, 815);
+  ctx.fillText('Salam Classroom Registry', 990, 815);
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '20px sans-serif';
+  ctx.fillText('Lead Instructor / Facilitator', 410, 850);
+  ctx.fillText('Verified Digital Attendance Record', 990, 850);
+
+  const link = document.createElement('a');
   const safeName = opts.studentName.replace(/[^a-zA-Z0-9_-]+/g, '_');
-  triggerWordDownload(`${opts.roomCode}_Certificate_${safeName}.doc`, html);
+  link.download = `${opts.roomCode}_Certificate_${safeName}.png`;
+  link.href = canvas.toDataURL('image/png');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }
