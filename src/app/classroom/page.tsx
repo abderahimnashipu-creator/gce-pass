@@ -30,11 +30,15 @@ function ClassroomInner() {
   const [isHost, setIsHost] = useState(isHostParam);
   const [audioOnly, setAudioOnly] = useState(true);
   const [micMuted, setMicMuted] = useState(true);
+  const [camOn, setCamOn] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
+  const [peers, setPeers] = useState<{ name: string; role: string; handRaised?: boolean }[]>([]);
 
   const [boardMode, setBoardMode] = useState<BoardMode>('scroll');
   const [blankBoard, setBlankBoard] = useState(false);
-  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [penColor, setPenColor] = useState('#ef4444');
+  const [slideStrokes, setSlideStrokes] = useState<Stroke[]>([]);
+  const [blankStrokes, setBlankStrokes] = useState<Stroke[]>([]);
   const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
   const [quizOpen, setQuizOpen] = useState(false);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
@@ -44,12 +48,14 @@ function ClassroomInner() {
   const [translatedSlide, setTranslatedSlide] = useState<{ title: string; bullets: string[] } | null>(null);
   const [translating, setTranslating] = useState(false);
 
-  const [zoomOpen, setZoomOpen] = useState(false);
+  const [zoomImg, setZoomImg] = useState<string | null>(null);
   const [zoomScale, setZoomScale] = useState(2);
   const [zoomOffset, setZoomOffset] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const pinchRef = useRef<number | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const channelRef = useRef<any>(null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
     useEffect(() => {
@@ -82,11 +88,27 @@ function ClassroomInner() {
       });
   }, [roomCode]);
 
-  useEffect(() => {
-    if (translateLang === 'off') {
-      setTranslatedSlide(null);
-      return;
+  const toggleMedia = async (nextCam: boolean, nextMuted: boolean) => {
+    try {
+      if (!nextCam && nextMuted) {
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        if (localVideoRef.current) localVideoRef.current.srcObject = null;
+      } else {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: !nextMuted, video: nextCam });
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        streamRef.current = stream;
+        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+      }
+      setCamOn(nextCam);
+      setMicMuted(nextMuted);
+    } catch {
+      alert('Allow camera/microphone permission in Chrome settings to go live.');
     }
+  };
+
+  useEffect(() => {
+    if (translateLang === 'off') return setTranslatedSlide(null);
     const current = slides[activeSlide];
     if (!current) return;
     let cancelled = false;
@@ -97,17 +119,24 @@ function ClassroomInner() {
         setTranslating(false);
       }
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [translateLang, activeSlide, slides]);
     useEffect(() => {
     if (!joined || !roomCode) return;
     const ch = supabase.channel(`room:${roomCode}`, { config: { presence: { key: userName || 'Guest' } } });
+    ch.on('presence', { event: 'sync' }, () => {
+      const state = ch.presenceState();
+      const list = Object.values(state).flat().map((p: any) => ({
+        name: p.name || 'Guest',
+        role: p.role || 'student',
+        handRaised: !!p.handRaised,
+      }));
+      setPeers(list);
+    });
     ch.on('broadcast', { event: 'sync' }, ({ payload }) => {
       if (typeof payload.slide === 'number') {
         setActiveSlide(payload.slide);
-        setStrokes([]);
+        setSlideStrokes([]);
         setSelectedOpt(null);
         setQuizRevealed(false);
       }
@@ -115,7 +144,8 @@ function ClassroomInner() {
       if (typeof payload.quizRevealed === 'boolean') setQuizRevealed(payload.quizRevealed);
       if (typeof payload.blankBoard === 'boolean') setBlankBoard(payload.blankBoard);
       if (payload.laser !== undefined) setLaserPos(payload.laser);
-      if (Array.isArray(payload.strokes)) setStrokes(payload.strokes);
+      if (Array.isArray(payload.slideStrokes)) setSlideStrokes(payload.slideStrokes);
+      if (Array.isArray(payload.blankStrokes)) setBlankStrokes(payload.blankStrokes);
     }).subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -129,6 +159,7 @@ function ClassroomInner() {
     });
     channelRef.current = ch;
     return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
       supabase.removeChannel(ch);
     };
   }, [joined, roomCode]);
@@ -140,16 +171,18 @@ function ClassroomInner() {
   const changeSlide = async (next: number) => {
     const clamped = Math.max(0, Math.min(slides.length - 1, next));
     setActiveSlide(clamped);
-    setStrokes([]);
+    setSlideStrokes([]);
     setSelectedOpt(null);
     setQuizRevealed(false);
-    broadcast({ slide: clamped, strokes: [], quizOpen: false, quizRevealed: false });
+    broadcast({ slide: clamped, slideStrokes: [], quizOpen: false, quizRevealed: false });
     if (isHost) {
       await supabase.from('classroom_sessions').update({ active_slide: clamped }).eq('room_code', roomCode);
     }
   };
 
-  const getRelPoint = (e: React.TouchEvent | React.MouseEvent) => {
+  const activeStrokes = blankBoard ? blankStrokes : slideStrokes;
+  const setActiveStrokes = (next: Stroke[]) => (blankBoard ? setBlankStrokes(next) : setSlideStrokes(next));
+    const getRelPoint = (e: React.TouchEvent | React.MouseEvent) => {
     const rect = boardRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0.5, y: 0.5 };
     const pt = 'touches' in e ? e.touches[0] : e;
@@ -158,14 +191,15 @@ function ClassroomInner() {
     const y = boardMode === 'laser' && 'touches' in e ? Math.max(0, rawY - 0.08) : Math.max(0, Math.min(1, rawY));
     return { x, y };
   };
-    const onBoardStart = (e: React.TouchEvent | React.MouseEvent) => {
+
+  const onBoardStart = (e: React.TouchEvent | React.MouseEvent) => {
     if (boardMode === 'scroll') return;
     const p = getRelPoint(e);
     if (boardMode === 'laser') {
       setLaserPos(p);
       broadcast({ laser: p });
     } else if (boardMode === 'draw') {
-      setStrokes([...strokes, { points: [p], color: '#ef4444' }]);
+      setActiveStrokes([...activeStrokes, { points: [p], color: penColor }]);
     }
   };
 
@@ -175,10 +209,10 @@ function ClassroomInner() {
     if (boardMode === 'laser') {
       setLaserPos(p);
       broadcast({ laser: p });
-    } else if (boardMode === 'draw' && strokes.length > 0) {
-      const copy = [...strokes];
+    } else if (boardMode === 'draw' && activeStrokes.length > 0) {
+      const copy = [...activeStrokes];
       copy[copy.length - 1] = { ...copy[copy.length - 1], points: [...copy[copy.length - 1].points, p] };
-      setStrokes(copy);
+      setActiveStrokes(copy);
     }
   };
 
@@ -187,7 +221,7 @@ function ClassroomInner() {
       setLaserPos(null);
       broadcast({ laser: null });
     } else if (boardMode === 'draw') {
-      broadcast({ strokes });
+      broadcast(blankBoard ? { blankStrokes } : { slideStrokes });
     }
   };
 
@@ -199,7 +233,7 @@ function ClassroomInner() {
   };
 
   const slide: ParsedSlide = slides[activeSlide] || { title: session?.title || 'Live Session', bullets: [] };
-
+  const slideImages = slide.images?.length ? slide.images : slide.image ? [slide.image] : [];
   const teacherName = isHost ? userName || 'Lead Instructor' : 'Course Instructor';
 
   if (!joined) {
@@ -227,86 +261,119 @@ function ClassroomInner() {
     );
   }
     return (
-    <div className="min-h-screen bg-slate-950 text-white p-3 pb-36 max-w-4xl mx-auto space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
-        <span className="text-xs font-bold text-amber-400">{roomCode} • Slide {activeSlide + 1}/{Math.max(1, slides.length)}</span>
-        <div className="flex items-center gap-1.5">
-          <button onClick={() => setMicMuted(!micMuted)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${micMuted ? 'bg-slate-800' : 'bg-emerald-600'}`}>
-            {micMuted ? '🔇 Unmute' : '🎙️ Live'}
-          </button>
-          <button onClick={() => setHandRaised(!handRaised)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${handRaised ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>
-            ✋ {handRaised ? 'Raised' : 'Raise'}
-          </button>
-          {isHost && session?.is_live !== false && (
-            <button onClick={endClassSession} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600">
-              End Class
+    <div className="min-h-screen bg-slate-950 text-white p-3 pb-44 max-w-4xl mx-auto space-y-3">
+      <div className="sticky top-0 z-30 space-y-2 bg-slate-950/95 backdrop-blur pb-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
+          <span className="text-xs font-bold text-amber-400">{roomCode} • Slide {activeSlide + 1}/{Math.max(1, slides.length)}</span>
+          <div className="flex items-center gap-1.5">
+            <button onClick={() => toggleMedia(camOn, !micMuted)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${micMuted ? 'bg-slate-800' : 'bg-emerald-600'}`}>
+              {micMuted ? '🔇 Unmute' : '🎙️ Live'}
             </button>
-          )}
+            <button onClick={() => toggleMedia(!camOn, micMuted)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${camOn ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>
+              {camOn ? '📹 Cam On' : '📷 Cam'}
+            </button>
+            <button onClick={() => setHandRaised(!handRaised)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${handRaised ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>
+              ✋ {handRaised ? 'Raised' : 'Raise'}
+            </button>
+            {isHost && session?.is_live !== false && (
+              <button onClick={endClassSession} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600">
+                End Class
+              </button>
+            )}
+          </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-900 p-2 rounded-xl border border-slate-800 text-xs">
+          <div className="flex items-center gap-1">
+            <button onClick={() => setBoardMode('scroll')} className={`px-2.5 py-1 rounded-lg font-bold ${boardMode === 'scroll' ? 'bg-emerald-600' : 'bg-slate-800'}`}>↕ Scroll</button>
+            <button onClick={() => setBoardMode('laser')} className={`px-2.5 py-1 rounded-lg font-bold ${boardMode === 'laser' ? 'bg-rose-600' : 'bg-slate-800'}`}>🔦 Laser</button>
+            <button onClick={() => setBoardMode('draw')} className={`px-2.5 py-1 rounded-lg font-bold ${boardMode === 'draw' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>✏️ Draw</button>
+            {boardMode === 'draw' && (
+              <div className="flex items-center gap-1 pl-1">
+                {['#ef4444', '#2563eb', '#111827', '#16a34a'].map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setPenColor(c)}
+                    style={{ backgroundColor: c }}
+                    className={`w-4 h-4 rounded-full border ${penColor === c ? 'border-white scale-110' : 'border-slate-500'}`}
+                  />
+                ))}
+              </div>
+            )}
+            {activeStrokes.length > 0 && (
+              <button onClick={() => { setActiveStrokes([]); broadcast(blankBoard ? { blankStrokes: [] } : { slideStrokes: [] }); }} className="px-2 py-1 rounded-lg bg-rose-900/80 text-rose-200 font-bold">
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => { const nb = !blankBoard; setBlankBoard(nb); broadcast({ blankBoard: nb }); }}
+              className={`px-2.5 py-1 rounded-lg font-bold ${blankBoard ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}
+            >
+              {blankBoard ? '📑 Show Slide' : '⬜ Blank Board'}
+            </button>
+            {slide.quiz && (
+              <button
+                onClick={() => { const nq = !quizOpen; setQuizOpen(nq); broadcast({ quizOpen: nq }); }}
+                className={`px-2.5 py-1 rounded-lg font-bold ${quizOpen ? 'bg-purple-600' : 'bg-slate-800'}`}
+              >
+                🎯 {quizOpen ? 'Close' : 'Quiz'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div className="relative bg-slate-900 border border-slate-800 rounded-xl overflow-hidden h-28 flex items-center justify-center">
+          <video ref={localVideoRef} autoPlay muted playsInline className={`w-full h-full object-cover ${camOn ? '' : 'hidden'}`} />
+          {!camOn && <span className="text-xs text-slate-400 font-bold">{isHost ? '👨‍🏫' : '🎓'} {userName}</span>}
+          <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-amber-300">
+            {isHost ? '👨‍🏫 TEACHER' : '🎓 YOU'} {micMuted ? '🔇' : '🎙️'}
+          </span>
+        </div>
+        {peers.filter((p) => p.name !== userName).map((p, idx) => (
+          <div key={idx} className="relative bg-slate-900 border border-slate-800 rounded-xl h-28 flex items-center justify-center">
+            <span className="text-xs font-bold text-slate-200">{p.role === 'teacher' ? '👨‍🏫' : '🎓'} {p.name}</span>
+            {p.handRaised && <span className="absolute top-1.5 right-1.5 text-sm animate-bounce">✋</span>}
+          </div>
+        ))}
       </div>
 
       {session?.is_live === false && (
         <div className="bg-emerald-950/70 border border-emerald-500/40 rounded-2xl p-4 space-y-2">
-          <p className="text-xs font-bold text-emerald-300">✅ Session Completed — Download Official Records (.doc)</p>
+          <p className="text-xs font-bold text-emerald-300">✅ Session Completed — Download Official Records</p>
           <div className="flex flex-wrap gap-2">
             <button onClick={() => downloadStudyPackDoc({ title: session.title, roomCode, teacherName, slides })} className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">
-              📘 Study Pack (.doc)
+              📘 Study Pack + Diagrams (.doc)
             </button>
             <button onClick={() => downloadAttendanceRegisterDoc({ title: session.title, roomCode, teacherName, records: attendance })} className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">
               📋 Attendance (.doc)
             </button>
             {enableCertificate && (
               <button onClick={() => downloadCertificateDoc({ studentName: userName, title: session.title, roomCode, teacherName })} className="px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">
-                🎓 Certificate (.doc)
+                🎓 Institutional Certificate (.png)
               </button>
             )}
           </div>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-900 p-2 rounded-xl border border-slate-800 text-xs">
-        <div className="flex items-center gap-1">
-          <button onClick={() => setBoardMode('scroll')} className={`px-2.5 py-1 rounded-lg font-bold ${boardMode === 'scroll' ? 'bg-emerald-600' : 'bg-slate-800'}`}>↕ Scroll</button>
-          <button onClick={() => setBoardMode('laser')} className={`px-2.5 py-1 rounded-lg font-bold ${boardMode === 'laser' ? 'bg-rose-600' : 'bg-slate-800'}`}>🔦 Laser</button>
-          <button onClick={() => setBoardMode('draw')} className={`px-2.5 py-1 rounded-lg font-bold ${boardMode === 'draw' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>✏️ Draw</button>
-          {strokes.length > 0 && (
-            <button onClick={() => { setStrokes([]); broadcast({ strokes: [] }); }} className="px-2.5 py-1 rounded-lg bg-rose-900/80 text-rose-200 font-bold">
-              Clear
-            </button>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => { const nb = !blankBoard; setBlankBoard(nb); broadcast({ blankBoard: nb }); }}
-            className={`px-2.5 py-1 rounded-lg font-bold ${blankBoard ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}
-          >
-            {blankBoard ? '📑 Show Slide' : '⬜ Blank Board'}
-          </button>
-          <button
-            onClick={() => { const nq = !quizOpen; setQuizOpen(nq); broadcast({ quizOpen: nq }); }}
-            className={`px-2.5 py-1 rounded-lg font-bold ${quizOpen ? 'bg-purple-600' : 'bg-slate-800'}`}
-          >
-            🎯 {quizOpen ? 'Close Quiz' : 'Quiz'}
-          </button>
-        </div>
-      </div>
-
       <div className="flex items-center justify-between gap-1.5 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800 text-xs">
         <span className="text-slate-400 font-semibold">🌐 Live Translate:</span>
         <div className="flex items-center gap-1">
           {([
             { id: 'off', label: 'Off' },
-            { id: 'en', label: 'EN' },
             { id: 'fr', label: 'FR' },
             { id: 'ar', label: 'عربي AR' },
+            { id: 'en', label: 'EN' },
           ] as const).map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => setTranslateLang(opt.id)}
-              className={`px-2.5 py-1 rounded-lg font-bold ${
-                translateLang === opt.id ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'
-              }`}
+              className={`px-2.5 py-1 rounded-lg font-bold ${translateLang === opt.id ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
             >
               {opt.label}
             </button>
@@ -323,27 +390,31 @@ function ClassroomInner() {
         onMouseMove={onBoardMove}
         onMouseUp={onBoardEnd}
         style={{ touchAction: boardMode === 'scroll' ? 'pan-y' : 'none' }}
-        className={`relative rounded-2xl border p-4 pb-20 min-h-[340px] select-none overflow-hidden ${
+        className={`relative rounded-2xl border p-4 pb-28 min-h-[340px] select-none overflow-hidden ${
           blankBoard ? 'bg-white text-slate-900 border-slate-300' : 'bg-slate-900 text-white border-slate-800'
         }`}
       >
         {blankBoard ? (
-          <div className="min-h-[300px] flex flex-col justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Lecturer Scratchpad Whiteboard (Select ✏️ Draw to write)</span>
+          <div className="min-h-[300px]">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Lecturer Scratchpad Whiteboard (Tap ✏️ Draw above to write)</span>
           </div>
         ) : (
           <div className="space-y-3">
             <h2 className="text-base font-extrabold text-amber-300">{slide.title}</h2>
-            {slide.image && (
-              <div className="relative rounded-xl overflow-hidden bg-black border border-slate-700">
-                <img src={slide.image} alt={slide.title} className="w-full max-h-[420px] object-contain mx-auto" />
-                <button
-                  type="button"
-                  onClick={() => { setZoomScale(2); setZoomOffset({ x: 0, y: 0 }); setZoomOpen(true); }}
-                  className="absolute bottom-2 right-2 px-3 py-1.5 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 text-xs font-bold"
-                >
-                  🔍 Sharp Zoom (2×–4×)
-                </button>
+            {slideImages.length > 0 && (
+              <div className={`grid gap-2 ${slideImages.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {slideImages.map((imgSrc, idx) => (
+                  <div key={idx} className="relative rounded-xl overflow-hidden bg-black border border-slate-700">
+                    <img src={imgSrc} alt={`${slide.title} ${idx + 1}`} className="w-full max-h-[360px] object-contain mx-auto" />
+                    <button
+                      type="button"
+                      onClick={() => { setZoomImg(imgSrc); setZoomScale(2); setZoomOffset({ x: 0, y: 0 }); }}
+                      className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 text-[11px] font-bold"
+                    >
+                      🔍 Zoom
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
             {slide.bullets?.length > 0 && (
@@ -354,26 +425,17 @@ function ClassroomInner() {
               </ul>
             )}
             {translateLang !== 'off' && (
-              <div
-                dir={translateLang === 'ar' ? 'rtl' : 'ltr'}
-                className={`mt-3 pt-3 border-t border-slate-700/80 rounded-xl bg-slate-950/80 p-3 space-y-2 ${
-                  translateLang === 'ar' ? 'text-right font-sans' : 'text-left'
-                }`}
-              >
+              <div dir={translateLang === 'ar' ? 'rtl' : 'ltr'} className={`mt-3 pt-3 border-t border-slate-700/80 rounded-xl bg-slate-950/80 p-3 space-y-2 ${translateLang === 'ar' ? 'text-right' : 'text-left'}`}>
                 <div className="flex items-center justify-between text-[11px] font-bold text-sky-400">
                   <span>{translateLang === 'ar' ? 'الترجمة العربية الفورية (AR)' : `Live Translation (${translateLang.toUpperCase()})`}</span>
                   {translating && <span className="animate-pulse">Translating...</span>}
                 </div>
                 {translatedSlide && (
                   <>
-                    <p className={`font-extrabold text-sky-200 ${translateLang === 'ar' ? 'text-lg leading-relaxed' : 'text-sm'}`}>
-                      {translatedSlide.title}
-                    </p>
+                    <p className={`font-extrabold text-sky-200 ${translateLang === 'ar' ? 'text-lg leading-relaxed' : 'text-sm'}`}>{translatedSlide.title}</p>
                     {translatedSlide.bullets.length > 0 && (
                       <ul className={`space-y-1.5 text-slate-100 list-disc ${translateLang === 'ar' ? 'pr-5 text-base leading-loose' : 'pl-5 text-sm'}`}>
-                        {translatedSlide.bullets.map((tb, idx) => (
-                          <li key={idx}>{tb}</li>
-                        ))}
+                        {translatedSlide.bullets.map((tb, idx) => <li key={idx}>{tb}</li>)}
                       </ul>
                     )}
                   </>
@@ -384,24 +446,13 @@ function ClassroomInner() {
         )}
 
         <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
-          {strokes.map((st, i) => (
-            <polyline
-              key={i}
-              fill="none"
-              stroke={st.color}
-              strokeWidth="0.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={st.points.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
-            />
+          {activeStrokes.map((st, i) => (
+            <polyline key={i} fill="none" stroke={st.color} strokeWidth="0.7" strokeLinecap="round" strokeLinejoin="round" points={st.points.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')} />
           ))}
         </svg>
 
         {laserPos && (
-          <div
-            style={{ left: `${laserPos.x * 100}%`, top: `${laserPos.y * 100}%` }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-rose-500 shadow-[0_0_16px_4px_rgba(244,63,94,0.95)] pointer-events-none"
-          />
+          <div style={{ left: `${laserPos.x * 100}%`, top: `${laserPos.y * 100}%` }} className="absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-rose-500 shadow-[0_0_16px_4px_rgba(244,63,94,0.95)] pointer-events-none" />
         )}
       </div>
 
@@ -416,27 +467,14 @@ function ClassroomInner() {
             {slide.quiz.options.map((opt, idx) => {
               const isCorrect = quizRevealed && idx === slide.quiz!.correctIndex;
               return (
-                <button
-                  key={idx}
-                  onClick={() => setSelectedOpt(idx)}
-                  className={`w-full text-left px-3 py-2 rounded-xl text-xs border ${
-                    isCorrect
-                      ? 'bg-emerald-600 border-emerald-300 font-bold'
-                      : selectedOpt === idx
-                      ? 'bg-purple-700 border-purple-300'
-                      : 'bg-slate-900 border-slate-700'
-                  }`}
-                >
+                <button key={idx} onClick={() => setSelectedOpt(idx)} className={`w-full text-left px-3 py-2 rounded-xl text-xs border ${isCorrect ? 'bg-emerald-600 border-emerald-300 font-bold' : selectedOpt === idx ? 'bg-purple-700 border-purple-300' : 'bg-slate-900 border-slate-700'}`}>
                   {String.fromCharCode(65 + idx)}. {opt}
                 </button>
               );
             })}
           </div>
           {isHost && (
-            <button
-              onClick={() => { setQuizRevealed(true); broadcast({ quizRevealed: true }); }}
-              className="mt-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold"
-            >
+            <button onClick={() => { setQuizRevealed(true); broadcast({ quizRevealed: true }); }} className="mt-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">
               Reveal Answer to Class
             </button>
           )}
@@ -444,71 +482,40 @@ function ClassroomInner() {
       )}
 
       <div className="flex items-center justify-between gap-3">
-        <button disabled={activeSlide === 0} onClick={() => changeSlide(activeSlide - 1)} className="flex-1 py-2.5 rounded-xl bg-slate-800 disabled:opacity-40 text-xs font-bold">
-          ◄ Prev Slide
-        </button>
-        <button disabled={activeSlide >= slides.length - 1} onClick={() => changeSlide(activeSlide + 1)} className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 disabled:opacity-40 text-xs font-bold">
-          Next Slide ►
-        </button>
+        <button disabled={activeSlide === 0} onClick={() => changeSlide(activeSlide - 1)} className="flex-1 py-2.5 rounded-xl bg-slate-800 disabled:opacity-40 text-xs font-bold">◄ Prev Slide</button>
+        <button disabled={activeSlide >= slides.length - 1} onClick={() => changeSlide(activeSlide + 1)} className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 disabled:opacity-40 text-xs font-bold">Next Slide ►</button>
       </div>
 
-      {zoomOpen && slide.image && (
+      {zoomImg && (
         <div className="fixed inset-0 z-50 bg-black/95 flex flex-col">
           <div className="flex items-center justify-between p-3 bg-slate-900 border-b border-slate-800">
             <div className="flex items-center gap-1.5">
               {[1, 2, 3, 4].map((lvl) => (
-                <button
-                  key={lvl}
-                  onClick={() => { setZoomScale(lvl); if (lvl === 1) setZoomOffset({ x: 0, y: 0 }); }}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold ${zoomScale === lvl ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-white'}`}
-                >
+                <button key={lvl} onClick={() => { setZoomScale(lvl); if (lvl === 1) setZoomOffset({ x: 0, y: 0 }); }} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${zoomScale === lvl ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-white'}`}>
                   {lvl}×
                 </button>
               ))}
             </div>
-            <button onClick={() => setZoomOpen(false)} className="px-3 py-1 rounded-lg bg-rose-600 text-xs font-bold">
-              Close ✕
-            </button>
+            <button onClick={() => setZoomImg(null)} className="px-3 py-1 rounded-lg bg-rose-600 text-xs font-bold">Close ✕</button>
           </div>
           <div
             onTouchStart={(e) => {
-              if (e.touches.length === 2) {
-                pinchRef.current = Math.hypot(
-                  e.touches[0].clientX - e.touches[1].clientX,
-                  e.touches[0].clientY - e.touches[1].clientY
-                );
-              } else if (e.touches.length === 1) {
-                dragRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, ox: zoomOffset.x, oy: zoomOffset.y };
-              }
+              if (e.touches.length === 2) pinchRef.current = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+              else if (e.touches.length === 1) dragRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, ox: zoomOffset.x, oy: zoomOffset.y };
             }}
             onTouchMove={(e) => {
               if (e.touches.length === 2 && pinchRef.current) {
-                const dist = Math.hypot(
-                  e.touches[0].clientX - e.touches[1].clientX,
-                  e.touches[0].clientY - e.touches[1].clientY
-                );
-                const next = Math.max(1, Math.min(4, +(zoomScale * (dist / pinchRef.current)).toFixed(2)));
+                const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+                setZoomScale(Math.max(1, Math.min(4, +(zoomScale * (dist / pinchRef.current)).toFixed(2))));
                 pinchRef.current = dist;
-                setZoomScale(next);
               } else if (e.touches.length === 1 && dragRef.current) {
-                setZoomOffset({
-                  x: dragRef.current.ox + (e.touches[0].clientX - dragRef.current.x),
-                  y: dragRef.current.oy + (e.touches[0].clientY - dragRef.current.y),
-                });
+                setZoomOffset({ x: dragRef.current.ox + (e.touches[0].clientX - dragRef.current.x), y: dragRef.current.oy + (e.touches[0].clientY - dragRef.current.y) });
               }
             }}
             onTouchEnd={() => { dragRef.current = null; pinchRef.current = null; }}
             className="flex-1 overflow-hidden flex items-center justify-center touch-none"
           >
-            <img
-              src={slide.image}
-              alt={slide.title}
-              style={{
-                transform: `translate(${zoomOffset.x}px, ${zoomOffset.y}px) scale(${zoomScale})`,
-                imageRendering: '-webkit-optimize-contrast',
-              }}
-              className="max-w-full max-h-full object-contain transition-transform duration-75"
-            />
+            <img src={zoomImg} alt="Zoomed Slide" style={{ transform: `translate(${zoomOffset.x}px, ${zoomOffset.y}px) scale(${zoomScale})`, imageRendering: '-webkit-optimize-contrast' }} className="max-w-full max-h-full object-contain transition-transform duration-75" />
           </div>
         </div>
       )}
