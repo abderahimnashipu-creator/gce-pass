@@ -107,7 +107,8 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
       );
       const target = imgRel?.getAttribute('Target')?.replace('../', 'ppt/');
       if (target && files[target]) {
-        image = await compressBlobToSharpWebP(new Blob([files[target]]), 1600, 0.82);
+                image = await compressBlobToSharpWebP(new Blob([new Uint8Array(files[target]).buffer as ArrayBuffer]), 1600, 0.82);
+
       }
     }
 
