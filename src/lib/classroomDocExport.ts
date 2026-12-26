@@ -14,7 +14,7 @@ const esc = (s: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-async function toWordSafeJpeg(dataUrl?: string): Promise<string> {
+async function toWordSafeJpegBase64(dataUrl?: string): Promise<string> {
   if (!dataUrl) return '';
   return new Promise((resolve) => {
     const img = new Image();
@@ -29,25 +29,53 @@ async function toWordSafeJpeg(dataUrl?: string): Promise<string> {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.82));
+      const out = canvas.toDataURL('image/jpeg', 0.8);
+      resolve(out.split(',')[1] || '');
     };
     img.onerror = () => resolve('');
     img.src = dataUrl;
   });
 }
 
-function triggerWordDownload(filename: string, bodyHtml: string) {
-  const docHtml =
-    '\uFEFF' +
-    '<html xmlns:o="urn:schemas-microsoft-com:office:office" ' +
-    'xmlns:w="urn:schemas-microsoft-com:office:word" ' +
-    'xmlns="http://w3.org">' +
-    '<head><meta charset="utf-8"><title>' + esc(filename) + '</title>' +
-    '<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#111827;line-height:1.5;}' +
-    'p{margin:0 0 8pt 0;}</style></head>' +
-    '<body>' + bodyHtml + '</body></html>';
+function triggerMhtmlWordDownload(
+  filename: string,
+  bodyHtml: string,
+  parts: { id: string; base64: string }[] = []
+) {
+  const boundary = '----=_NextPart_SALAM_CLASSROOM_001';
+  const htmlDoc =
+    '<html><head><meta charset="utf-8"><style>' +
+    'body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#111827;line-height:1.5;}' +
+    'p{margin:0 0 8pt 0;}</style></head><body>' +
+    bodyHtml +
+    '</body></html>';
 
-  const blob = new Blob([docHtml], { type: 'application/msword;charset=utf-8' });
+  const mhtmlLines = [
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/related; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/html; charset="utf-8"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    htmlDoc,
+  ];
+
+  for (const part of parts) {
+    mhtmlLines.push(
+      `--${boundary}`,
+      'Content-Type: image/jpeg',
+      'Content-Transfer-Encoding: base64',
+      `Content-Location: http://salam.local{part.id}.jpg`,
+      '',
+      part.base64
+    );
+  }
+  mhtmlLines.push(`--${boundary}--`);
+
+  const blob = new Blob(['\uFEFF' + mhtmlLines.join('\r\n')], {
+    type: 'application/msword;charset=utf-8',
+  });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -65,20 +93,27 @@ export async function downloadStudyPackDoc(opts: {
 }) {
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   const slideParts: string[] = [];
+  const imageParts: { id: string; base64: string }[] = [];
 
   for (let idx = 0; idx < opts.slides.length; idx++) {
     const s = opts.slides[idx];
     const imgs = s.images?.length ? s.images : s.image ? [s.image] : [];
-    const jpegTags: string[] = [];
-    for (const rawImg of imgs) {
-      const jpg = await toWordSafeJpeg(rawImg);
-      if (jpg) jpegTags.push(`<p><img src="${jpg}" width="460" /></p>`);
+    const imgTags: string[] = [];
+    for (let j = 0; j < imgs.length; j++) {
+      const b64 = await toWordSafeJpegBase64(imgs[j]);
+      if (b64) {
+        const id = `slide_${idx + 1}_${j + 1}`;
+        imageParts.push({ id, base64: b64 });
+        imgTags.push(`<p><img src="http://salam.local{id}.jpg" width="460" /></p>`);
+      }
     }
-    const bulletsHtml = (s.bullets || []).map((b) => `<p>&bull; ${esc(b)}</p>`).join('');
+    const bulletsHtml = s.isExactVisual
+      ? ''
+      : (s.bullets || []).map((b) => `<p>&bull; ${esc(b)}</p>`).join('');
     slideParts.push(
       `<p><b>SLIDE ${idx + 1}: ${esc(s.title)}</b></p>` +
-      jpegTags.join('') +
-      (bulletsHtml || (!jpegTags.length ? '<p><i>[Visual slide — refer to class session]</i></p>' : '')) +
+      imgTags.join('') +
+      (bulletsHtml || (!imgTags.length ? '<p><i>[Visual slide — refer to class session]</i></p>' : '')) +
       '<p>&nbsp;</p>'
     );
   }
@@ -99,7 +134,7 @@ export async function downloadStudyPackDoc(opts: {
     `${slideParts.join('')}<hr/><p><b>REVISION QUIZ &amp; VERIFIED ANSWERS</b></p><p>&nbsp;</p>` +
     `${quizBlocks || '<p>No quiz items recorded for this session.</p>'}`;
 
-  triggerWordDownload(`${opts.roomCode}_Study_Pack.doc`, html);
+  triggerMhtmlWordDownload(`${opts.roomCode}_Study_Pack.doc`, html, imageParts);
 }
 
 export function downloadAttendanceRegisterDoc(opts: {
@@ -123,97 +158,5 @@ export function downloadAttendanceRegisterDoc(opts: {
     `${rows || '<p>No participant records logged.</p>'}<p>&nbsp;</p><hr/>` +
     `<p><b>Instructor Signature:</b> ___________________________ &nbsp;&nbsp;&nbsp; <b>Date:</b> ${esc(dateStr)}</p>`;
 
-  triggerWordDownload(`${opts.roomCode}_Attendance_Register.doc`, html);
-}
-export function downloadCertificateDoc(opts: {
-  studentName: string;
-  title: string;
-  roomCode: string;
-  teacherName: string;
-  durationMin?: number;
-}) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1400;
-  canvas.height = 980;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  ctx.fillStyle = '#090D16';
-  ctx.fillRect(0, 0, 1400, 980);
-
-  ctx.strokeStyle = '#F59E0B';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(36, 36, 1328, 908);
-
-  ctx.strokeStyle = '#10B981';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(54, 54, 1292, 872);
-
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#10B981';
-  ctx.font = 'bold 24px sans-serif';
-  ctx.fillText('SALAM CLASSROOM STUDIO  •  ACADEMIC & EXECUTIVE DIVISION', 700, 125);
-
-  ctx.fillStyle = '#FBBF24';
-  ctx.font = 'bold 58px sans-serif';
-  ctx.fillText('CERTIFICATE OF ATTENDANCE', 700, 205);
-
-  const certId = `CERT-${opts.roomCode}-${new Date().getFullYear()}`;
-  ctx.fillStyle = '#94A3B8';
-  ctx.font = '22px monospace';
-  ctx.fillText(`VERIFICATION ID: ${certId}`, 700, 250);
-
-  ctx.fillStyle = '#E2E8F0';
-  ctx.font = '28px sans-serif';
-  ctx.fillText('This is to formally certify that', 700, 335);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 62px sans-serif';
-  ctx.fillText(opts.studentName.toUpperCase(), 700, 420);
-
-  ctx.strokeStyle = '#F59E0B';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(320, 442);
-  ctx.lineTo(1080, 442);
-  ctx.stroke();
-
-  ctx.fillStyle = '#CBD5E1';
-  ctx.font = '26px sans-serif';
-  ctx.fillText('has actively attended and completed the live interactive academic session on', 700, 505);
-
-  ctx.fillStyle = '#34D399';
-  ctx.font = 'bold 34px sans-serif';
-  const cleanTitle = opts.title.length > 58 ? opts.title.slice(0, 55) + '...' : opts.title;
-  ctx.fillText(`“${cleanTitle}”`, 700, 565);
-
-  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  const mins = Math.max(1, opts.durationMin || 15);
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(180, 620, 1040, 96);
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(180, 620, 1040, 96);
-
-  ctx.fillStyle = '#FBBF24';
-  ctx.font = 'bold 22px sans-serif';
-  ctx.fillText(`DATE: ${dateStr}     |     ROOM: ${opts.roomCode}     |     DURATION: ${mins} MIN`, 700, 676);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 26px sans-serif';
-  ctx.fillText(opts.teacherName, 410, 815);
-  ctx.fillText('Salam Classroom Registry', 990, 815);
-
-  ctx.fillStyle = '#94A3B8';
-  ctx.font = '20px sans-serif';
-  ctx.fillText('Lead Instructor / Facilitator', 410, 850);
-  ctx.fillText('Verified Digital Attendance Record', 990, 850);
-
-  const link = document.createElement('a');
-  const safeName = opts.studentName.replace(/[^a-zA-Z0-9_-]+/g, '_');
-  link.download = `${opts.roomCode}_Certificate_${safeName}.png`;
-  link.href = canvas.toDataURL('image/png');
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  triggerMhtmlWordDownload(`${opts.roomCode}_Attendance_Register.doc`, html);
 }
