@@ -58,7 +58,7 @@ function ClassroomInner() {
   const streamRef = useRef<MediaStream | null>(null);
   const channelRef = useRef<any>(null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
-    useEffect(() => {
+  useEffect(() => {
     const raw = JSON.parse(localStorage.getItem('gce_user') || '{}');
     if (raw.full_name || raw.name) setUserName(raw.full_name || raw.name);
     if (raw.role === 'admin') setIsHost(true);
@@ -261,7 +261,7 @@ function ClassroomInner() {
     );
   }
     return (
-    <div className="min-h-screen bg-slate-950 text-white p-3 pb-44 max-w-4xl mx-auto space-y-3">
+    <div className="min-h-screen bg-slate-950 text-white p-2 pb-44 max-w-5xl mx-auto space-y-2.5">
       <div className="sticky top-0 z-30 space-y-2 bg-slate-950/95 backdrop-blur pb-2 pt-1">
         <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
           <span className="text-xs font-bold text-amber-400">{roomCode} • Slide {activeSlide + 1}/{Math.max(1, slides.length)}</span>
@@ -315,7 +315,7 @@ function ClassroomInner() {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <div className="relative bg-slate-900 border border-slate-800 rounded-xl overflow-hidden h-28 flex items-center justify-center">
+        <div className="relative bg-slate-900 border border-slate-800 rounded-xl overflow-hidden h-24 flex items-center justify-center">
           <video ref={localVideoRef} autoPlay muted playsInline className={`w-full h-full object-cover ${camOn ? '' : 'hidden'}`} />
           {!camOn && <span className="text-xs text-slate-400 font-bold">{isHost ? '👨‍🏫' : '🎓'} {userName}</span>}
           <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-amber-300">
@@ -323,7 +323,7 @@ function ClassroomInner() {
           </span>
         </div>
         {peers.filter((p) => p.name !== userName).map((p, idx) => (
-          <div key={idx} className="relative bg-slate-900 border border-slate-800 rounded-xl h-28 flex items-center justify-center">
+          <div key={idx} className="relative bg-slate-900 border border-slate-800 rounded-xl h-24 flex items-center justify-center">
             <span className="text-xs font-bold text-slate-200">{p.role === 'teacher' ? '👨‍🏫' : '🎓'} {p.name}</span>
             {p.handRaised && <span className="absolute top-1.5 right-1.5 text-sm animate-bounce">✋</span>}
           </div>
@@ -374,8 +374,12 @@ function ClassroomInner() {
         onMouseMove={onBoardMove}
         onMouseUp={onBoardEnd}
         style={{ touchAction: boardMode === 'scroll' ? 'pan-y' : 'none' }}
-        className={`relative rounded-2xl border p-4 pb-28 min-h-[340px] select-none overflow-hidden ${
-          blankBoard ? 'bg-white text-slate-900 border-slate-300' : 'bg-slate-900 text-white border-slate-800'
+        className={`relative rounded-2xl border select-none overflow-hidden ${
+          blankBoard
+            ? 'bg-white text-slate-900 border-slate-300 p-4 min-h-[340px]'
+            : slide.isExactVisual
+            ? 'bg-slate-900 text-white border-slate-800 p-1.5'
+            : 'bg-slate-900 text-white border-slate-800 p-4 pb-20 min-h-[320px]'
         }`}
       >
         {blankBoard ? (
@@ -383,13 +387,13 @@ function ClassroomInner() {
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Lecturer Scratchpad Whiteboard (Tap ✏️ Draw above to write)</span>
           </div>
         ) : (
-          <div className="space-y-3">
-            <h2 className="text-base font-extrabold text-amber-300">{slide.title}</h2>
+          <div className="space-y-2.5">
+            {!slide.isExactVisual && <h2 className="text-base font-extrabold text-amber-300">{slide.title}</h2>}
             {slideImages.length > 0 && (
               <div className={`grid gap-2 ${slideImages.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 {slideImages.map((imgSrc, idx) => (
-                  <div key={idx} className="relative rounded-xl overflow-hidden bg-black border border-slate-700">
-                    <img src={imgSrc} alt={`${slide.title} ${idx + 1}`} className="w-full max-h-[380px] object-contain mx-auto" />
+                  <div key={idx} className="relative rounded-xl overflow-hidden bg-white border border-slate-700">
+                    <img src={imgSrc} alt={`${slide.title} ${idx + 1}`} className="w-full h-auto object-contain mx-auto" />
                     <button type="button" onClick={() => { setZoomImg(imgSrc); setZoomScale(2); setZoomOffset({ x: 0, y: 0 }); }} className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 text-[11px] font-bold">
                       🔍 Zoom
                     </button>
@@ -403,7 +407,7 @@ function ClassroomInner() {
               </ul>
             )}
             {translateLang !== 'off' && (
-              <div dir={translateLang === 'ar' ? 'rtl' : 'ltr'} className={`mt-3 pt-3 border-t border-slate-700/80 rounded-xl bg-slate-950/80 p-3 space-y-2 ${translateLang === 'ar' ? 'text-right' : 'text-left'}`}>
+              <div dir={translateLang === 'ar' ? 'rtl' : 'ltr'} className={`mt-2 pt-3 border-t border-slate-700/80 rounded-xl bg-slate-950/90 p-3 space-y-2 ${translateLang === 'ar' ? 'text-right' : 'text-left'}`}>
                 <div className="flex items-center justify-between text-[11px] font-bold text-sky-400">
                   <span>{translateLang === 'ar' ? 'الترجمة العربية الفورية (AR)' : `Live Translation (${translateLang.toUpperCase()})`}</span>
                   {translating && <span className="animate-pulse">Translating...</span>}
