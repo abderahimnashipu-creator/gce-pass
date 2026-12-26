@@ -10,6 +10,7 @@ import {
   downloadCertificateDoc,
   downloadStudyPackDoc,
 } from '@/lib/classroomDocExport';
+import { SlideLang, translateSlideContent } from '@/lib/classroomTranslate';
 
 type BoardMode = 'scroll' | 'laser' | 'draw';
 type Stroke = { points: { x: number; y: number }[]; color: string };
@@ -39,6 +40,10 @@ function ClassroomInner() {
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
   const [quizRevealed, setQuizRevealed] = useState(false);
 
+  const [translateLang, setTranslateLang] = useState<SlideLang>('off');
+  const [translatedSlide, setTranslatedSlide] = useState<{ title: string; bullets: string[] } | null>(null);
+  const [translating, setTranslating] = useState(false);
+
   const [zoomOpen, setZoomOpen] = useState(false);
   const [zoomScale, setZoomScale] = useState(2);
   const [zoomOffset, setZoomOffset] = useState({ x: 0, y: 0 });
@@ -66,6 +71,11 @@ function ClassroomInner() {
         setSlides(list);
         setEnableCertificate(Array.isArray(rawSlides) ? true : rawSlides?.enableCertificate !== false);
         setActiveSlide(data.active_slide || 0);
+        if (data.subject_mode === 'language') {
+          const tl = String(data.target_lang || '').toLowerCase();
+          if (tl.includes('arab')) setTranslateLang('ar');
+          else if (tl.includes('french')) setTranslateLang('fr');
+        }
         const host9 = String(data.host_phone || '').replace(/\D/g, '').slice(-9);
         const my9 = String(raw.phone || '').replace(/\D/g, '').slice(-9);
         if (raw.role === 'admin' || (host9 && host9 === my9)) setIsHost(true);
@@ -73,6 +83,25 @@ function ClassroomInner() {
   }, [roomCode]);
 
   useEffect(() => {
+    if (translateLang === 'off') {
+      setTranslatedSlide(null);
+      return;
+    }
+    const current = slides[activeSlide];
+    if (!current) return;
+    let cancelled = false;
+    setTranslating(true);
+    translateSlideContent(current.title, current.bullets || [], translateLang).then((res) => {
+      if (!cancelled) {
+        setTranslatedSlide(res);
+        setTranslating(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [translateLang, activeSlide, slides]);
+    useEffect(() => {
     if (!joined || !roomCode) return;
     const ch = supabase.channel(`room:${roomCode}`, { config: { presence: { key: userName || 'Guest' } } });
     ch.on('broadcast', { event: 'sync' }, ({ payload }) => {
@@ -119,7 +148,8 @@ function ClassroomInner() {
       await supabase.from('classroom_sessions').update({ active_slide: clamped }).eq('room_code', roomCode);
     }
   };
-    const getRelPoint = (e: React.TouchEvent | React.MouseEvent) => {
+
+  const getRelPoint = (e: React.TouchEvent | React.MouseEvent) => {
     const rect = boardRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0.5, y: 0.5 };
     const pt = 'touches' in e ? e.touches[0] : e;
@@ -128,16 +158,14 @@ function ClassroomInner() {
     const y = boardMode === 'laser' && 'touches' in e ? Math.max(0, rawY - 0.08) : Math.max(0, Math.min(1, rawY));
     return { x, y };
   };
-
-  const onBoardStart = (e: React.TouchEvent | React.MouseEvent) => {
+    const onBoardStart = (e: React.TouchEvent | React.MouseEvent) => {
     if (boardMode === 'scroll') return;
     const p = getRelPoint(e);
     if (boardMode === 'laser') {
       setLaserPos(p);
       broadcast({ laser: p });
     } else if (boardMode === 'draw') {
-      const next = [...strokes, { points: [p], color: '#ef4444' }];
-      setStrokes(next);
+      setStrokes([...strokes, { points: [p], color: '#ef4444' }]);
     }
   };
 
@@ -172,7 +200,8 @@ function ClassroomInner() {
 
   const slide = slides[activeSlide] || { title: session?.title || 'Live Session', bullets: [] };
   const teacherName = isHost ? userName || 'Lead Instructor' : 'Course Instructor';
-    if (!joined) {
+
+  if (!joined) {
     return (
       <div className="min-h-screen bg-slate-950 text-white p-5 flex flex-col justify-center max-w-md mx-auto space-y-4">
         <span className="text-xs font-bold text-amber-400">SALAM CLASSROOM • {roomCode}</span>
@@ -196,8 +225,7 @@ function ClassroomInner() {
       </div>
     );
   }
-
-  return (
+    return (
     <div className="min-h-screen bg-slate-950 text-white p-3 pb-36 max-w-4xl mx-auto space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
         <span className="text-xs font-bold text-amber-400">{roomCode} • Slide {activeSlide + 1}/{Math.max(1, slides.length)}</span>
@@ -262,6 +290,29 @@ function ClassroomInner() {
         </div>
       </div>
 
+      <div className="flex items-center justify-between gap-1.5 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800 text-xs">
+        <span className="text-slate-400 font-semibold">🌐 Live Translate:</span>
+        <div className="flex items-center gap-1">
+          {([
+            { id: 'off', label: 'Off' },
+            { id: 'en', label: 'EN' },
+            { id: 'fr', label: 'FR' },
+            { id: 'ar', label: 'عربي AR' },
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setTranslateLang(opt.id)}
+              className={`px-2.5 py-1 rounded-lg font-bold ${
+                translateLang === opt.id ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div
         ref={boardRef}
         onTouchStart={onBoardStart}
@@ -300,6 +351,33 @@ function ClassroomInner() {
                   <li key={idx}>{b}</li>
                 ))}
               </ul>
+            )}
+            {translateLang !== 'off' && (
+              <div
+                dir={translateLang === 'ar' ? 'rtl' : 'ltr'}
+                className={`mt-3 pt-3 border-t border-slate-700/80 rounded-xl bg-slate-950/80 p-3 space-y-2 ${
+                  translateLang === 'ar' ? 'text-right font-sans' : 'text-left'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[11px] font-bold text-sky-400">
+                  <span>{translateLang === 'ar' ? 'الترجمة العربية الفورية (AR)' : `Live Translation (${translateLang.toUpperCase()})`}</span>
+                  {translating && <span className="animate-pulse">Translating...</span>}
+                </div>
+                {translatedSlide && (
+                  <>
+                    <p className={`font-extrabold text-sky-200 ${translateLang === 'ar' ? 'text-lg leading-relaxed' : 'text-sm'}`}>
+                      {translatedSlide.title}
+                    </p>
+                    {translatedSlide.bullets.length > 0 && (
+                      <ul className={`space-y-1.5 text-slate-100 list-disc ${translateLang === 'ar' ? 'pr-5 text-base leading-loose' : 'pl-5 text-sm'}`}>
+                        {translatedSlide.bullets.map((tb, idx) => (
+                          <li key={idx}>{tb}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </div>
             )}
           </div>
         )}
