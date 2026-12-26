@@ -1,147 +1,174 @@
+import JSZip from 'jszip';
+
 export interface ParsedSlide {
   title: string;
-  points: string[];
+  bullets: string[];
   image?: string;
   quiz?: {
     question: string;
     options: string[];
-    answer: number;
+    correctIndex: number;
   };
 }
 
-interface ZipEntry {
-  name: string;
-  method: number;
-  compSize: number;
-  uncompSize: number;
-  offset: number;
-}
+const cleanWordCut = (txt: string, max = 120): string => {
+  const clean = txt.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  return clean.slice(0, max).replace(/\s+\S*$/, '') + '...';
+};
 
-function readZipEntries(buf: ArrayBuffer): Map<string, ZipEntry> {
-  const view = new DataView(buf);
-  const bytes = new Uint8Array(buf);
-  const decoder = new TextDecoder('utf-8');
-  let eocdOffset = -1;
-  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
-    if (view.getUint32(i, true) === 0x06054b50) { eocdOffset = i; break; }
-  }
-  const map = new Map<string, ZipEntry>();
-  if (eocdOffset < 0) return map;
-
-  const totalEntries = view.getUint16(eocdOffset + 10, true);
-  let ptr = view.getUint32(eocdOffset + 16, true);
-
-  for (let i = 0; i < totalEntries; i++) {
-    if (view.getUint32(ptr, true) !== 0x02014b50) break;
-    const method = view.getUint16(ptr + 10, true);
-    const compSize = view.getUint32(ptr + 20, true);
-    const uncompSize = view.getUint32(ptr + 24, true);
-    const nameLen = view.getUint16(ptr + 28, true);
-    const extraLen = view.getUint16(ptr + 30, true);
-    const commentLen = view.getUint16(ptr + 32, true);
-    const localHeaderOffset = view.getUint32(ptr + 42, true);
-    const name = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
-    map.set(name, { name, method, compSize, uncompSize, offset: localHeaderOffset });
-    ptr += 46 + nameLen + extraLen + commentLen;
-  }
-  return map;
-}
-
-async function extractEntryBytes(buf: ArrayBuffer, entry: ZipEntry): Promise<Uint8Array> {
-  const view = new DataView(buf);
-  const nameLen = view.getUint16(entry.offset + 26, true);
-  const extraLen = view.getUint16(entry.offset + 28, true);
-  const dataStart = entry.offset + 30 + nameLen + extraLen;
-  const compressed = new Uint8Array(buf, dataStart, entry.compSize);
-  if (entry.method === 0) return compressed;
-  const ds = new DecompressionStream('deflate-raw');
-  const writer = ds.writable.getWriter();
-  writer.write(compressed as BufferSource);
-
-  writer.close();
-  const out = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(out);
-}
-async function compressImageBytes(bytes: Uint8Array, mime: string): Promise<string | undefined> {
-  try {
-    const blob = new Blob([bytes as BlobPart], { type: mime });
-
+async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
-    const img = await new Promise<HTMLImageElement>((res, rej) => {
-      const el = new Image();
-      el.onload = () => res(el);
-      el.onerror = rej;
-      el.src = url;
-    });
-    const maxW = 720;
-    const scale = img.width > maxW ? maxW / img.width : 1;
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(img.width * scale);
-    canvas.height = Math.round(img.height * scale);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) { URL.revokeObjectURL(url); return undefined; }
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    URL.revokeObjectURL(url);
-    return canvas.toDataURL('image/jpeg', 0.72);
-  } catch {
-    return undefined;
-  }
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return reject(new Error('No canvas context'));
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/webp', quality));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Image decode failed'));
+    };
+    img.src = url;
+  });
 }
-
 export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
-  const buf = await file.arrayBuffer();
-  const entries = readZipEntries(buf);
-  const decoder = new TextDecoder('utf-8');
+  const zip = await JSZip.loadAsync(file);
+  const slidePaths = Object.keys(zip.files)
+    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+    .sort((a, b) => Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0));
+
   const parser = new DOMParser();
-
-  const slideNames = Array.from(entries.keys())
-    .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
-    .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
-
   const slides: ParsedSlide[] = [];
 
-  for (const slidePath of slideNames) {
-    const xmlStr = decoder.decode(await extractEntryBytes(buf, entries.get(slidePath)!));
-    const doc = parser.parseFromString(xmlStr, 'application/xml');
-    const paragraphs = Array.from(doc.getElementsByTagName('a:p'))
-      .map((p) => Array.from(p.getElementsByTagName('a:t')).map((t) => t.textContent || '').join('').trim())
-      .filter((line) => line.length > 0);
+  for (const path of slidePaths) {
+    const xmlText = await zip.files[path].async('text');
+    const doc = parser.parseFromString(xmlText, 'application/xml');
+    const shapes = Array.from(doc.getElementsByTagName('p:sp'));
+    const lines: string[] = [];
 
-    const title = paragraphs[0] || `Slide ${slides.length + 1}`;
-    const points = paragraphs.slice(1, 7).map((line) => line.replace(/^[•\-–*▪▸]+\s*/, '').trim());
-
-
-    let image: string | undefined;
-    const relPath = slidePath.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
-    const relEntry = entries.get(relPath);
-    if (relEntry) {
-      const relDoc = parser.parseFromString(decoder.decode(await extractEntryBytes(buf, relEntry)), 'application/xml');
-      const imgRel = Array.from(relDoc.getElementsByTagName('Relationship')).find((r) =>
-        (r.getAttribute('Type') || '').includes('/image')
-      );
-      if (imgRel) {
-        const target = (imgRel.getAttribute('Target') || '').replace(/^\.\.\//, 'ppt/');
-        const mediaEntry = entries.get(target);
-        if (mediaEntry) {
-          const ext = target.split('.').pop()?.toLowerCase() || 'png';
-          const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
-          image = await compressImageBytes(await extractEntryBytes(buf, mediaEntry), mime);
-        }
+    for (const sp of shapes) {
+      const ph = sp.getElementsByTagName('p:ph')[0];
+      if (ph?.getAttribute('type') === 'sldNum') continue;
+      const paras = Array.from(sp.getElementsByTagName('a:p'));
+      for (const p of paras) {
+        const text = Array.from(p.getElementsByTagName('a:t'))
+          .map((t) => t.textContent || '')
+          .join('')
+          .replace(/^[•\-\*\u2022\u25CF\s]+/, '')
+          .trim();
+        if (!text || /^\d+$/.test(text)) continue;
+        lines.push(text);
       }
     }
 
-    const samplePoint = points[0] || title;
+    let image: string | undefined;
+    const relPath = path.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
+    if (zip.files[relPath]) {
+      const relDoc = parser.parseFromString(await zip.files[relPath].async('text'), 'application/xml');
+      const imgRel = Array.from(relDoc.getElementsByTagName('Relationship')).find((r) =>
+        (r.getAttribute('Type') || '').endsWith('/image')
+      );
+      const target = imgRel?.getAttribute('Target')?.replace('../', 'ppt/');
+      if (target && zip.files[target]) {
+        const blob = await zip.files[target].async('blob');
+        image = await compressBlobToSharpWebP(blob, 1600, 0.82);
+      }
+    }
+
+    const title = lines[0] || `Slide ${slides.length + 1}`;
+    const bullets = lines.slice(1);
+    const bestFact = bullets.find((b) => b.length > 25) || bullets[0] || title;
+
     slides.push({
       title,
-      points: points.length ? points : ['Visual diagram / slide discussion'],
+      bullets,
       image,
       quiz: {
-        question: `Key takeaway from "${title.slice(0, 45)}"?`,
-        options: [samplePoint.slice(0, 55), 'Unrelated background detail', 'Opposite assumption', 'Not covered in this slide'],
-        answer: 0,
+        question: `Key takeaway from "${cleanWordCut(title, 65)}"?`,
+        options: [
+          cleanWordCut(bestFact, 120),
+          'Unrelated background detail',
+          'Opposite assumption',
+          'Not covered in this slide',
+        ],
+        correctIndex: 0,
       },
     });
   }
+  return slides;
+}
+export async function parsePdfAsExactSlides(
+  file: File,
+  onProgress?: (done: number, total: number) => void
+): Promise<ParsedSlide[]> {
+  const pdfjsCdn = ['https:', '', 'cloudflare.com', 'ajax', 'libs', 'pdf.js', '3.11.174', 'pdf.min.js'].join('/');
+  const workerCdn = ['https:', '', 'cloudflare.com', 'ajax', 'libs', 'pdf.js', '3.11.174', 'pdf.worker.min.js'].join('/');
 
+  if (!(window as unknown as Record<string, unknown>).pdfjsLib) {
+    await new Promise<void>((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = pdfjsCdn;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error('Could not load PDF renderer'));
+      document.head.appendChild(s);
+    });
+  }
+
+  const pdfjsLib = (window as unknown as { pdfjsLib: any }).pdfjsLib;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerCdn;
+
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const total = pdf.numPages;
+  const slides: ParsedSlide[] = [];
+
+  for (let i = 1; i <= total; i++) {
+    const page = await pdf.getPage(i);
+    const baseVp = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.4, 1600 / Math.max(baseVp.width, 1));
+    const vp = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    const ctx = canvas.getContext('2d')!;
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+    const textContent = await page.getTextContent();
+    const rawItems = (textContent.items as { str: string }[])
+      .map((it) => it.str.trim())
+      .filter((s) => s && !/^\d+$/.test(s));
+
+    const title = rawItems[0] || `Slide ${i}`;
+    const bullets = rawItems.slice(1, 8);
+    const image = canvas.toDataURL('image/webp', 0.8);
+
+    slides.push({
+      title,
+      bullets,
+      image,
+      quiz: {
+        question: `Key point on Slide ${i}: "${cleanWordCut(title, 60)}"?`,
+        options: [
+          cleanWordCut(bullets[0] || title, 120),
+          'Unrelated background detail',
+          'Opposite assumption',
+          'Not covered on this slide',
+        ],
+        correctIndex: 0,
+      },
+    });
+    onProgress?.(i, total);
+  }
   return slides;
 }
