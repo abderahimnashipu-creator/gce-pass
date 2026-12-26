@@ -9,7 +9,7 @@ const DRAFT_KEY = 'salam_classroom_admin_draft_v1';
 
 const cleanFileNameTitle = (name: string) =>
   name
-    .replace(/\.(pptx|pdf)$/i, '')
+    .replace(/\.(docx?|pptx?|pdf)$/i, '')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -31,7 +31,7 @@ export default function ClassroomAdminPage() {
       const saved = localStorage.getItem(DRAFT_KEY);
       if (saved) {
         const d = JSON.parse(saved);
-        if (d.title) setTitle(d.title);
+        if (d.title) setTitle(cleanFileNameTitle(d.title));
         if (d.subjectMode) setSubjectMode(d.subjectMode);
         if (d.targetLang) setTargetLang(d.targetLang);
         if (typeof d.enableCertificate === 'boolean') setEnableCertificate(d.enableCertificate);
@@ -86,7 +86,8 @@ export default function ClassroomAdminPage() {
   };
 
   const launchRoom = async () => {
-    if (!title.trim()) return setErrorMsg('Enter a session title first.');
+    const cleanTitle = cleanFileNameTitle(title);
+    if (!cleanTitle) return setErrorMsg('Enter a session title first.');
     setLaunching(true);
     setErrorMsg('');
     try {
@@ -96,13 +97,13 @@ export default function ClassroomAdminPage() {
       const payloadSlides = {
         items: slides.length
           ? slides
-          : [{ title: title.trim(), bullets: ['Welcome to the live interactive session.'] }],
+          : [{ title: cleanTitle, bullets: ['Welcome to the live interactive session.'] }],
         enableCertificate,
       };
       const { error } = await supabase.from('classroom_sessions').insert({
         room_code: code,
         host_phone: hostPhone,
-        title: title.trim(),
+        title: cleanTitle,
         subject_mode: subjectMode,
         target_lang: targetLang,
         slides: payloadSlides,
@@ -123,7 +124,7 @@ export default function ClassroomAdminPage() {
     loadSessions();
   };
     return (
-    <div className="min-h-screen bg-slate-950 text-white p-4 pb-32 max-w-2xl mx-auto">
+    <div className="min-h-screen bg-slate-950 text-white p-4 pb-36 max-w-2xl mx-auto">
       <div className="flex items-center justify-between mb-4">
         <button onClick={() => router.push('/dashboard')} className="text-xs text-slate-400 underline">
           ← Dashboard
@@ -208,6 +209,45 @@ export default function ClassroomAdminPage() {
             </div>
           )}
         </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-sky-300">
+              ✍️ Type / Edit Lesson Notes ({slides.length || 1} Slide{slides.length === 1 ? '' : 's'})
+            </span>
+            <button
+              type="button"
+              onClick={() => setSlides([...slides, { title: `Slide ${slides.length + 1}`, bullets: [''] }])}
+              className="px-2 py-1 rounded bg-slate-800 text-[11px] font-bold text-emerald-300"
+            >
+              + Add Slide
+            </button>
+          </div>
+          {(slides.length ? slides : [{ title: title || 'Slide 1', bullets: [''] }]).slice(0, 6).map((sl, idx) => (
+            <div key={idx} className="bg-slate-900 p-2.5 rounded-lg space-y-1.5 border border-slate-800">
+              <input
+                value={sl.title}
+                onChange={(e) => {
+                  const base = slides.length ? [...slides] : [{ title: title || 'Slide 1', bullets: [''] }];
+                  base[idx] = { ...base[idx], title: e.target.value };
+                  setSlides(base);
+                }}
+                placeholder={`Slide ${idx + 1} Heading`}
+                className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-bold text-amber-300"
+              />
+              <textarea
+                rows={2}
+                value={(sl.bullets || []).join('\n')}
+                onChange={(e) => {
+                  const base = slides.length ? [...slides] : [{ title: title || 'Slide 1', bullets: [''] }];
+                  base[idx] = { ...base[idx], bullets: e.target.value.split('\n').filter((l) => l.trim()) };
+                  setSlides(base);
+                }}
+                placeholder="Type lesson notes or bullet points (one per line)..."
+                className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200"
+              />
+            </div>
+          ))}
+        </div>
 
         <label className="flex items-center gap-2 text-xs text-slate-200 pt-1">
           <input
@@ -231,7 +271,7 @@ export default function ClassroomAdminPage() {
         </button>
       </div>
 
-      <div className="mt-5 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+      <div className="mt-5 mb-16 bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-bold text-slate-300">Room History ({recentSessions.length})</span>
           <button
