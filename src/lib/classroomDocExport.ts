@@ -1,47 +1,31 @@
 import { ParsedSlide } from './pptxParser';
 
 export interface AttendanceRecord {
-  peerId: string;
   name: string;
-  joinedAt: number;
-  lastSeen: number;
+  role: string;
+  joinedAt: string;
+  durationMin: number;
 }
 
-export interface QARecord {
-  name: string;
-  text: string;
-  time: string;
-}
-
-function escapeHtml(str: string): string {
-  return String(str || '')
+const esc = (s: string) =>
+  String(s || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
 
-function triggerWordDownload(filename: string, innerHtml: string) {
-  const docHtml = `<!DOCTYPE html>
-<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://w3.org">
-<head><meta charset="utf-8"><title>${escapeHtml(filename)}</title>
-<style>
-  body { font-family: Calibri, Arial, sans-serif; color: #1e293b; line-height: 1.5; margin: 28px; }
-  .banner { background: #0f172a; color: #ffffff; padding: 18px 22px; border-left: 6px solid #f59e0b; margin-bottom: 20px; }
-  .banner h1 { margin: 0 0 4px 0; font-size: 20pt; color: #ffffff; }
-  .banner p { margin: 0; font-size: 10pt; color: #cbd5e1; }
-  .card { border: 1px solid #cbd5e1; background: #f8fafc; padding: 14px 16px; margin-bottom: 14px; }
-  .card h2 { margin: 0 0 8px 0; font-size: 13pt; color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
-  ul { margin: 6px 0 0 18px; padding: 0; }
-  li { margin-bottom: 4px; font-size: 11pt; }
-  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 10.5pt; }
-  th { background: #0f172a; color: #ffffff; text-align: left; padding: 8px; border: 1px solid #0f172a; }
-  td { padding: 7px 8px; border: 1px solid #cbd5e1; }
-  .cert-box { border: 4px double #b45309; padding: 32px; text-align: center; background: #fffbeb; }
-</style>
-</head><body>${innerHtml}</body></html>`;
+function triggerWordDownload(filename: string, bodyHtml: string) {
+  const docHtml =
+    '\uFEFF' +
+    '<html xmlns:o="urn:schemas-microsoft-com:office:office" ' +
+    'xmlns:w="urn:schemas-microsoft-com:office:word" ' +
+    'xmlns="http://w3.org">' +
+    '<head><meta charset="utf-8"><title>' + esc(filename) + '</title>' +
+    '<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#111827;line-height:1.45;}' +
+    'table{border-collapse:collapse;width:100%;}th,td{vertical-align:top;}</style></head>' +
+    '<body>' + bodyHtml + '</body></html>';
 
-  const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword;charset=utf-8' });
+  const blob = new Blob([docHtml], { type: 'application/msword;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -49,97 +33,108 @@ function triggerWordDownload(filename: string, innerHtml: string) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 export function downloadStudyPackDoc(opts: {
   title: string;
   roomCode: string;
+  teacherName: string;
   slides: ParsedSlide[];
-  qaList?: QARecord[];
 }) {
-  const { title, roomCode, slides, qaList = [] } = opts;
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  const slidesHtml = slides
-    .map(
-      (s, i) => `<div class="card">
-        <h2>Slide ${i + 1}: ${escapeHtml(s.title)}</h2>
-        ${s.image ? `<p><img src="${s.image}" style="max-width:460px;height:auto;border:1px solid #cbd5e1;" /></p>` : ''}
-        <ul>${s.points.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
-      </div>`
-    )
-    .join('');
-
-  const quizRows = slides
-    .filter((s) => s.quiz)
-    .map(
-      (s, i) => `<tr>
-        <td>${i + 1}</td>
-        <td>${escapeHtml(s.quiz!.question)}</td>
-        <td><strong>${escapeHtml(s.quiz!.options[s.quiz!.answer] || '')}</strong></td>
-      </tr>`
-    )
-    .join('');
-
-  const qaHtml = qaList.length
-    ? `<div class="card"><h2>Class Q&amp;A Highlights</h2><ul>${qaList
-        .map((q) => `<li><strong>${escapeHtml(q.name)}</strong> (${escapeHtml(q.time)}): ${escapeHtml(q.text)}</li>`)
-        .join('')}</ul></div>`
-    : '';
-
-  triggerWordDownload(
-    `${title.replace(/[^a-z0-9]+/gi, '_')}_Study_Pack.doc`,
-    `<div class="banner">
-      <h1>${escapeHtml(title)}</h1>
-      <p>Salam Classroom Studio • Room ${escapeHtml(roomCode)} • ${escapeHtml(dateStr)}</p>
-    </div>
-    ${slidesHtml}
-    ${qaHtml}
-    ${quizRows ? `<h2>Revision Quiz &amp; Verified Answers</h2><table><tr><th>#</th><th>Question</th><th>Correct Answer</th></tr>${quizRows}</table>` : ''}`
-  );
-}
-
-export function downloadAttendanceDoc(opts: {
-  title: string;
-  roomCode: string;
-  records: AttendanceRecord[];
-}) {
-  const { title, roomCode, records } = opts;
-  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  const rows = records
-    .map((r, i) => {
-      const mins = Math.max(1, Math.round((r.lastSeen - r.joinedAt) / 60000));
-      const joined = new Date(r.joinedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      return `<tr><td>${i + 1}</td><td><strong>${escapeHtml(r.name)}</strong></td><td>${escapeHtml(joined)}</td><td>${mins} min</td><td>Present</td></tr>`;
+  const slideBlocks = opts.slides
+    .map((s, idx) => {
+      const items = (s.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('');
+      return (
+        `<p><b>Slide ${idx + 1}: ${esc(s.title)}</b></p>` +
+        (items ? `<ul>${items}</ul>` : '<p><i>Visual slide — refer to class presentation.</i></p>') +
+        '<br/>'
+      );
     })
     .join('');
 
-  triggerWordDownload(
-    `${roomCode}_Attendance_Register.doc`,
-    `<div class="banner">
-      <h1>Official Class Attendance Register</h1>
-      <p>${escapeHtml(title)} • Room ${escapeHtml(roomCode)} • ${escapeHtml(dateStr)} • Total: ${records.length}</p>
-    </div>
-    <table><tr><th>#</th><th>Participant Name</th><th>Joined At</th><th>Duration</th><th>Status</th></tr>${rows}</table>`
-  );
+  const quizRows = opts.slides
+    .filter((s) => s.quiz && s.quiz.options?.length)
+    .map((s, idx) => {
+      const q = s.quiz!;
+      const ans = q.options[q.correctIndex] || q.options[0] || '';
+      return `<tr><td><b>${idx + 1}</b></td><td>${esc(q.question)}</td><td><b>${esc(ans)}</b></td></tr>`;
+    })
+    .join('');
+
+  const html =
+    `<table border="1" cellpadding="10" cellspacing="0" bgcolor="#0F172A">` +
+    `<tr><td><font color="#FBBF24" size="4"><b>${esc(opts.title)}</b></font><br/>` +
+    `<font color="#E2E8F0" size="2">Salam Classroom Studio &bull; Room ${esc(opts.roomCode)} &bull; Instructor: ${esc(opts.teacherName)} &bull; ${esc(dateStr)}</font></td></tr></table><br/>` +
+    `<h3>Lecture Notes &amp; Key Concepts</h3>${slideBlocks}<hr/><br/>` +
+    `<h3>Revision Quiz &amp; Verified Answers</h3>` +
+    `<table border="1" cellpadding="7" cellspacing="0">` +
+    `<tr bgcolor="#E2E8F0"><th width="8%">#</th><th width="52%">Question</th><th width="40%">Verified Answer</th></tr>` +
+    `${quizRows || '<tr><td colspan="3">No quiz items recorded for this session.</td></tr>'}</table>`;
+
+  triggerWordDownload(`${opts.roomCode}_Study_Pack.doc`, html);
 }
 
+export function downloadAttendanceRegisterDoc(opts: {
+  title: string;
+  roomCode: string;
+  teacherName: string;
+  records: AttendanceRecord[];
+}) {
+  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const rows = opts.records
+    .map(
+      (r, idx) =>
+        `<tr><td>${idx + 1}</td><td><b>${esc(r.name)}</b></td><td>${esc(r.role)}</td>` +
+        `<td>${esc(r.joinedAt)}</td><td>${Math.max(1, r.durationMin)} min</td><td>Present</td></tr>`
+    )
+    .join('');
+
+  const html =
+    `<table border="1" cellpadding="10" cellspacing="0" bgcolor="#0F172A">` +
+    `<tr><td><font color="#FBBF24" size="4"><b>OFFICIAL CLASS ATTENDANCE REGISTER</b></font><br/>` +
+    `<font color="#E2E8F0" size="2">${esc(opts.title)} &bull; Room ${esc(opts.roomCode)} &bull; ${esc(dateStr)}</font></td></tr></table><br/>` +
+    `<p><b>Lead Instructor:</b> ${esc(opts.teacherName)} &nbsp;|&nbsp; <b>Total Verified Participants:</b> ${opts.records.length}</p><br/>` +
+    `<table border="1" cellpadding="7" cellspacing="0">` +
+    `<tr bgcolor="#E2E8F0"><th width="7%">#</th><th width="33%">Participant Full Name</th><th width="16%">Role</th><th width="16%">Joined At</th><th width="14%">Duration</th><th width="14%">Status</th></tr>` +
+    `${rows || '<tr><td colspan="6">No participant records logged.</td></tr>'}</table><br/><br/>` +
+    `<p><b>Instructor Signature:</b> ___________________________ &nbsp;&nbsp;&nbsp; <b>Date:</b> ${esc(dateStr)}</p>`;
+
+  triggerWordDownload(`${opts.roomCode}_Attendance_Register.doc`, html);
+}
 export function downloadCertificateDoc(opts: {
   studentName: string;
   title: string;
   roomCode: string;
+  teacherName: string;
+  durationMin?: number;
 }) {
-  const { studentName, title, roomCode } = opts;
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
-  triggerWordDownload(
-    `${studentName.replace(/[^a-z0-9]+/gi, '_')}_Certificate.doc`,
-    `<div class="cert-box">
-      <p style="letter-spacing:3px;color:#b45309;font-weight:bold;font-size:10pt;">SALAM CLASSROOM STUDIO • VERIFIED PARTICIPATION</p>
-      <h1 style="font-size:24pt;color:#0f172a;margin:10px 0;">Certificate of Attendance</h1>
-      <p style="font-size:11pt;color:#475569;">This certifies that</p>
-      <h2 style="font-size:20pt;color:#0f172a;border-bottom:2px solid #f59e0b;display:inline-block;padding:4px 24px;">${escapeHtml(studentName)}</h2>
-      <p style="font-size:11pt;color:#475569;margin-top:14px;">actively participated in the live interactive seminar</p>
-      <h3 style="font-size:15pt;color:#0f172a;margin:6px 0 18px 0;">${escapeHtml(title)}</h3>
-      <p style="font-size:10pt;color:#64748b;">Date: ${escapeHtml(dateStr)} &nbsp;|&nbsp; Verification Code: <strong>${escapeHtml(roomCode)}</strong></p>
-    </div>`
-  );
+  const certId = `CERT-${opts.roomCode}-${new Date().getFullYear()}`;
+  const mins = Math.max(1, opts.durationMin || 15);
+
+  const html =
+    `<table border="4" bordercolor="#0F172A" cellpadding="6" cellspacing="0" width="100%"><tr><td>` +
+    `<table border="1" bordercolor="#B45309" cellpadding="18" cellspacing="0" width="100%" bgcolor="#FFFDF7">` +
+    `<tr><td align="center">` +
+    `<p><font color="#B45309" size="2"><b>SALAM CLASSROOM STUDIO &bull; ACADEMIC &amp; EXECUTIVE TRAINING DIVISION</b></font></p>` +
+    `<p><font color="#0F172A" size="6"><b>CERTIFICATE OF ATTENDANCE</b></font></p>` +
+    `<p><font color="#475569" size="2">Document Verification ID: <b>${esc(certId)}</b></font></p>` +
+    `<hr width="60%"/><br/>` +
+    `<p><font color="#334155" size="3">This is to formally certify that</font></p>` +
+    `<p><font color="#0F172A" size="6"><b><u>&nbsp;&nbsp;${esc(opts.studentName)}&nbsp;&nbsp;</u></b></font></p><br/>` +
+    `<p><font color="#334155" size="3">has actively attended and completed the live interactive academic session on</font></p>` +
+    `<p><font color="#065F46" size="4"><b>&ldquo;${esc(opts.title)}&rdquo;</b></font></p><br/>` +
+    `<table border="1" bordercolor="#CBD5E1" cellpadding="7" cellspacing="0" width="85%" bgcolor="#FFFFFF">` +
+    `<tr bgcolor="#F1F5F9"><td align="center"><b>Session Date</b></td><td align="center"><b>Room Reference</b></td><td align="center"><b>Verified Duration</b></td></tr>` +
+    `<tr><td align="center">${esc(dateStr)}</td><td align="center">${esc(opts.roomCode)}</td><td align="center">${mins} Minutes</td></tr>` +
+    `</table><br/><br/>` +
+    `<table border="0" cellpadding="8" cellspacing="0" width="90%"><tr>` +
+    `<td width="50%" align="center"><b>${esc(opts.teacherName)}</b><br/>____________________________<br/><font size="2" color="#475569">Lead Instructor / Session Facilitator</font></td>` +
+    `<td width="50%" align="center"><b>Salam Classroom Registry</b><br/>____________________________<br/><font size="2" color="#475569">Verified Digital Attendance Record</font></td>` +
+    `</tr></table>` +
+    `</td></tr></table></td></tr></table>`;
+
+  const safeName = opts.studentName.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  triggerWordDownload(`${opts.roomCode}_Certificate_${safeName}.doc`, html);
 }
