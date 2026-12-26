@@ -108,7 +108,8 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
       .filter((line) => line.length > 0);
 
     const title = paragraphs[0] || `Slide ${slides.length + 1}`;
-    const points = paragraphs.slice(1, 7);
+    const points = paragraphs.slice(1, 7).map((line) => line.replace(/^[•\-–*▪▸]+\s*/, '').trim());
+
 
     let image: string | undefined;
     const relPath = slidePath.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
