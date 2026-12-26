@@ -178,21 +178,40 @@ export async function parsePdfAsExactSlides(
   file: File,
   onProgress?: (done: number, total: number) => void
 ): Promise<ParsedSlide[]> {
-  const pdfjsCdn = ['https:', '', 'cloudflare.com', 'ajax', 'libs', 'pdf.js', '3.11.174', 'pdf.min.js'].join('/');
-  const workerCdn = ['https:', '', 'cloudflare.com', 'ajax', 'libs', 'pdf.js', '3.11.174', 'pdf.worker.min.js'].join('/');
+  const cdns = [
+    {
+      lib: ['https:', '', 'unpkg.com', 'pdfjs-dist@3.11.174', 'build', 'pdf.min.js'].join('/'),
+      worker: ['https:', '', 'unpkg.com', 'pdfjs-dist@3.11.174', 'build', 'pdf.worker.min.js'].join('/'),
+    },
+    {
+      lib: ['https:', '', 'cdn.jsdelivr.net', 'npm', 'pdfjs-dist@3.11.174', 'build', 'pdf.min.js'].join('/'),
+      worker: ['https:', '', 'cdn.jsdelivr.net', 'npm', 'pdfjs-dist@3.11.174', 'build', 'pdf.worker.min.js'].join('/'),
+    },
+  ];
 
+  let activeWorker = cdns[0].worker;
   if (!(window as unknown as Record<string, unknown>).pdfjsLib) {
-    await new Promise<void>((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = pdfjsCdn;
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error('Could not load PDF renderer'));
-      document.head.appendChild(s);
-    });
+    let loaded = false;
+    for (const c of cdns) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = c.lib;
+          s.crossOrigin = 'anonymous';
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('CDN failed'));
+          document.head.appendChild(s);
+        });
+        activeWorker = c.worker;
+        loaded = true;
+        break;
+      } catch {}
+    }
+    if (!loaded) throw new Error('Check internet connection and retry PDF upload.');
   }
 
   const pdfjsLib = (window as unknown as { pdfjsLib: any }).pdfjsLib;
-  pdfjsLib.GlobalWorkerOptions.workerSrc = workerCdn;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = activeWorker;
 
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
   const total = pdf.numPages;
@@ -201,7 +220,7 @@ export async function parsePdfAsExactSlides(
   for (let i = 1; i <= total; i++) {
     const page = await pdf.getPage(i);
     const baseVp = page.getViewport({ scale: 1 });
-    const scale = Math.min(2.4, 1600 / Math.max(baseVp.width, 1));
+    const scale = Math.min(2.2, 1400 / Math.max(baseVp.width, 1));
     const vp = page.getViewport({ scale });
 
     const canvas = document.createElement('canvas');
@@ -216,7 +235,7 @@ export async function parsePdfAsExactSlides(
 
     const title = rawItems[0] || `Slide ${i}`;
     const bullets = rawItems.slice(1, 10);
-    const imgData = canvas.toDataURL('image/webp', 0.82);
+    const imgData = canvas.toDataURL('image/webp', 0.8);
     slides.push({
       title,
       bullets,
