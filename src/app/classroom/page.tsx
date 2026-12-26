@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { joinWebRTCRoom, PeerInfo, RoomController, RoomEvent } from '@/lib/webrtcRoom';
@@ -100,11 +100,12 @@ function MediaTile({
     </div>
   );
 }
+
 interface ExtendedSlide extends ParsedSlide {
   enableCertificate?: boolean;
 }
 
-export default function ClassroomLivePage() {
+function ClassroomLiveContent() {
   const params = useSearchParams();
   const router = useRouter();
   const roomCode = (params.get('room') || '').toUpperCase();
@@ -281,12 +282,12 @@ export default function ClassroomLivePage() {
     ctrlRef.current = ctrl;
     setJoined(true);
   };
-    const getBoardCoords = (clientX: number, clientY: number, applyLaserOffset: boolean) => {
+
+  const getBoardCoords = (clientX: number, clientY: number, applyLaserOffset: boolean) => {
     const rect = boardRef.current?.getBoundingClientRect();
     if (!rect) return { x: 50, y: 50, rawY: 50 };
     const x = Math.max(2, Math.min(98, ((clientX - rect.left) / rect.width) * 100));
     const rawY = Math.max(2, Math.min(98, ((clientY - rect.top) / rect.height) * 100));
-    // Float the laser dot 9% ABOVE the teacher's fingertip so thumb never hides the target word
     const y = applyLaserOffset ? Math.max(2, Math.min(96, rawY - 9)) : rawY;
     return { x, y, rawY };
   };
@@ -320,7 +321,7 @@ export default function ClassroomLivePage() {
       setThumbPos({ x: pt.x, y: pt.rawY });
       const dx = Math.abs(pt.x - lastLaserCoordsRef.current.x);
       const dy = Math.abs(pt.y - lastLaserCoordsRef.current.y);
-      if (dx < 0.6 && dy < 0.6) return; // Anti-jitter dead-zone
+      if (dx < 0.6 && dy < 0.6) return;
       lastLaserCoordsRef.current = { x: pt.x, y: pt.y };
       setLaser((prev) => ({ ...prev, x: pt.x, y: pt.y, active: true }));
       const now = Date.now();
@@ -396,12 +397,7 @@ export default function ClassroomLivePage() {
           </div>
           <div className="space-y-1">
             <label className="text-xs text-slate-300 font-medium">Your Full Name (for Attendance &amp; Certificate)</label>
-            <input
-              value={studentName}
-              onChange={(e) => setStudentName(e.target.value)}
-              placeholder="e.g. Amina Ndi"
-              className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm"
-            />
+            <input value={studentName} onChange={(e) => setStudentName(e.target.value)} placeholder="e.g. Amina Ndi" className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm" />
           </div>
           <label className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
             <div>
@@ -410,11 +406,7 @@ export default function ClassroomLivePage() {
             </div>
             <input type="checkbox" checked={audioOnly} onChange={(e) => setAudioOnly(e.target.checked)} className="accent-emerald-500 w-4 h-4" />
           </label>
-          <button
-            onClick={handleEnterRoom}
-            disabled={!studentName.trim()}
-            className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm disabled:opacity-40"
-          >
+          <button onClick={handleEnterRoom} disabled={!studentName.trim()} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm disabled:opacity-40">
             Join Live Classroom ▶
           </button>
         </div>
@@ -427,7 +419,8 @@ export default function ClassroomLivePage() {
   const raisedPeers = peers.filter((p) => p.handRaised);
   const confusionVals = Object.values(confusionMap);
   const clearPct = confusionVals.length ? Math.round((confusionVals.filter((v) => v === 'clear').length / confusionVals.length) * 100) : 100;
-    return (
+
+  return (
     <div className="min-h-screen bg-slate-950 text-white p-3 pb-40 max-w-3xl mx-auto space-y-3">
       <div className="flex items-center justify-between bg-slate-900/90 border border-slate-800 px-3 py-2 rounded-xl">
         <div className="min-w-0">
@@ -450,25 +443,16 @@ export default function ClassroomLivePage() {
             <span>🏁 Class Ended — Closing room in {Math.floor(endedCountdown / 60)}:{String(endedCountdown % 60).padStart(2, '0')}</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => downloadStudyPackDoc({ title: session.title, roomCode, slides: session.slides, qaList })}
-              className="px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold"
-            >
+            <button onClick={() => downloadStudyPackDoc({ title: session.title, roomCode, slides: session.slides, qaList })} className="px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">
               📥 Study Pack (.doc)
             </button>
             {isHost && (
-              <button
-                onClick={() => downloadAttendanceDoc({ title: session.title, roomCode, records: Object.values(attendance) })}
-                className="px-3 py-2 rounded-lg bg-sky-400 text-slate-950 text-xs font-bold"
-              >
+              <button onClick={() => downloadAttendanceDoc({ title: session.title, roomCode, records: Object.values(attendance) })} className="px-3 py-2 rounded-lg bg-sky-400 text-slate-950 text-xs font-bold">
                 📋 Attendance (.doc)
               </button>
             )}
             {!isHost && certEnabled && (
-              <button
-                onClick={() => downloadCertificateDoc({ studentName, title: session.title, roomCode })}
-                className="px-3 py-2 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold"
-              >
+              <button onClick={() => downloadCertificateDoc({ studentName, title: session.title, roomCode })} className="px-3 py-2 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold">
                 🎓 Certificate (.doc)
               </button>
             )}
@@ -479,30 +463,19 @@ export default function ClassroomLivePage() {
       {speakPrompt && (
         <div className="p-3 rounded-xl bg-emerald-600 text-slate-950 flex items-center justify-between gap-2 animate-pulse">
           <span className="text-xs font-extrabold">🎙️ Teacher called you to speak!</span>
-          <button onClick={handleAcceptSpeak} className="px-3 py-1.5 rounded-lg bg-slate-950 text-emerald-300 text-xs font-bold">
-            Tap to Unmute
-          </button>
+          <button onClick={handleAcceptSpeak} className="px-3 py-1.5 rounded-lg bg-slate-950 text-emerald-300 text-xs font-bold">Tap to Unmute</button>
         </div>
       )}
 
       {isHost && raisedPeers.length > 0 && (
         <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-amber-300">✋ {raisedPeers.map((p) => p.name).join(', ')} raised hand</span>
-          <button onClick={() => handleCallToSpeak(raisedPeers[0].peerId)} className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold">
-            Call to Speak
-          </button>
+          <button onClick={() => handleCallToSpeak(raisedPeers[0].peerId)} className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold">Call to Speak</button>
         </div>
       )}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <MediaTile
-          stream={ctrlRef.current?.localStream || undefined}
-          name={`${studentName} (You)`}
-          muted={muted}
-          videoOff={videoOff}
-          handRaised={handRaised}
-          isSpotlight={spotlightId === peerIdRef.current}
-          isLocal
-        />
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <MediaTile stream={ctrlRef.current?.localStream || undefined} name={`${studentName} (You)`} muted={muted} videoOff={videoOff} handRaised={handRaised} isSpotlight={spotlightId === peerIdRef.current} isLocal />
         {peers.map((p) => (
           <MediaTile
             key={p.peerId}
@@ -558,40 +531,25 @@ export default function ClassroomLivePage() {
 
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
           {strokes.map((st, idx) => (
-            <polyline
-              key={idx}
-              fill="none"
-              stroke={st.color}
-              strokeWidth="0.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={st.points.map((pt) => `${pt.x},${pt.y}`).join(' ')}
-            />
+            <polyline key={idx} fill="none" stroke={st.color} strokeWidth="0.9" strokeLinecap="round" strokeLinejoin="round" points={st.points.map((pt) => `${pt.x},${pt.y}`).join(' ')} />
           ))}
         </svg>
 
         {thumbPos && isHost && !drawMode && (
-          <div
-            style={{ left: `${thumbPos.x}%`, top: `${thumbPos.y}%` }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full border border-white/30 pointer-events-none"
-          />
+          <div style={{ left: `${thumbPos.x}%`, top: `${thumbPos.y}%` }} className="absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full border border-white/30 pointer-events-none" />
         )}
 
         {laser.active && (
-          <div
-            style={{ left: `${laser.x}%`, top: `${laser.y}%`, backgroundColor: laser.color, boxShadow: `0 0 14px 4px ${laser.color}` }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full pointer-events-none transition-all duration-75 ease-linear"
-          />
+          <div style={{ left: `${laser.x}%`, top: `${laser.y}%`, backgroundColor: laser.color, boxShadow: `0 0 14px 4px ${laser.color}` }} className="absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full pointer-events-none transition-all duration-75 ease-linear" />
         )}
       </div>
-            {quizOpen && slide.quiz && (
+
+      {quizOpen && slide.quiz && (
         <div className="p-3.5 rounded-2xl bg-indigo-950/80 border border-indigo-400/40 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-indigo-300">🎯 Live Slide Check ({Object.keys(quizVotes).length} votes)</span>
             {isHost && !quizRevealed && (
-              <button onClick={() => { setQuizRevealed(true); ctrlRef.current?.broadcast({ type: 'quiz_reveal' }); }} className="px-2.5 py-1 rounded bg-emerald-500 text-slate-950 text-xs font-bold">
-                Reveal Answer
-              </button>
+              <button onClick={() => { setQuizRevealed(true); ctrlRef.current?.broadcast({ type: 'quiz_reveal' }); }} className="px-2.5 py-1 rounded bg-emerald-500 text-slate-950 text-xs font-bold">Reveal Answer</button>
             )}
           </div>
           <p className="text-xs font-semibold text-white">{slide.quiz.question}</p>
@@ -604,9 +562,7 @@ export default function ClassroomLivePage() {
                   key={idx}
                   disabled={isHost || myVote !== null || quizRevealed}
                   onClick={() => { setMyVote(idx); ctrlRef.current?.broadcast({ type: 'quiz_vote', peerId: peerIdRef.current, optionIndex: idx }); }}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-xs border transition ${
-                    isCorrect ? 'bg-emerald-500/30 border-emerald-400 text-emerald-200 font-bold' : isSelected ? 'bg-indigo-600/40 border-indigo-400' : 'bg-slate-900/90 border-slate-800'
-                  }`}
+                  className={`w-full text-left px-3 py-2 rounded-lg text-xs border transition ${isCorrect ? 'bg-emerald-500/30 border-emerald-400 text-emerald-200 font-bold' : isSelected ? 'bg-indigo-600/40 border-indigo-400' : 'bg-slate-900/90 border-slate-800'}`}
                 >
                   {String.fromCharCode(65 + idx)}. {opt}
                 </button>
@@ -622,11 +578,7 @@ export default function ClassroomLivePage() {
           {!isHost && (
             <div className="flex items-center gap-1">
               {(['clear', 'slow', 'repeat'] as const).map((st) => (
-                <button
-                  key={st}
-                  onClick={() => ctrlRef.current?.broadcast({ type: 'confusion', peerId: peerIdRef.current, status: st })}
-                  className="px-2 py-0.5 rounded bg-slate-800 text-[10px]"
-                >
+                <button key={st} onClick={() => ctrlRef.current?.broadcast({ type: 'confusion', peerId: peerIdRef.current, status: st })} className="px-2 py-0.5 rounded bg-slate-800 text-[10px]">
                   {st === 'clear' ? '🟢 Clear' : st === 'slow' ? '🟡 Slow' : '🔴 Repeat'}
                 </button>
               ))}
@@ -657,10 +609,7 @@ export default function ClassroomLivePage() {
             {videoOff ? '📷 Off' : '📹 On'}
           </button>
           {!isHost && (
-            <button
-              onClick={async () => { const next = !handRaised; setHandRaised(next); await ctrlRef.current?.setHandRaised(next); }}
-              className={`px-3 py-2 rounded-lg text-xs font-bold ${handRaised ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-amber-300'}`}
-            >
+            <button onClick={async () => { const next = !handRaised; setHandRaised(next); await ctrlRef.current?.setHandRaised(next); }} className={`px-3 py-2 rounded-lg text-xs font-bold ${handRaised ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-amber-300'}`}>
               {handRaised ? '✋ Lower' : '✋ Raise Hand'}
             </button>
           )}
@@ -671,9 +620,7 @@ export default function ClassroomLivePage() {
             <button onClick={() => ctrlRef.current?.broadcast({ type: 'mute_all' })} className="px-2.5 py-2 rounded-lg bg-slate-800 text-xs">🔇 All</button>
             <button onClick={() => downloadAttendanceDoc({ title: session.title, roomCode, records: Object.values(attendance) })} className="px-2.5 py-2 rounded-lg bg-slate-800 text-sky-300 text-xs">📋 List</button>
             {slide.quiz && (
-              <button onClick={() => { setQuizOpen(true); ctrlRef.current?.broadcast({ type: 'quiz_open', slideIndex: session.active_slide }); }} className="px-2.5 py-2 rounded-lg bg-indigo-600 text-xs font-bold">
-                🎯 Quiz
-              </button>
+              <button onClick={() => { setQuizOpen(true); ctrlRef.current?.broadcast({ type: 'quiz_open', slideIndex: session.active_slide }); }} className="px-2.5 py-2 rounded-lg bg-indigo-600 text-xs font-bold">🎯 Quiz</button>
             )}
             <button onClick={() => changeSlide(-1)} disabled={session.active_slide === 0} className="px-2.5 py-2 rounded-lg bg-slate-800 text-xs disabled:opacity-40">◀</button>
             <button onClick={() => changeSlide(1)} disabled={session.active_slide >= session.slides.length - 1} className="px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold disabled:opacity-40">Next ▶</button>
@@ -681,5 +628,13 @@ export default function ClassroomLivePage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function ClassroomLivePage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">Loading classroom...</div>}>
+      <ClassroomLiveContent />
+    </Suspense>
   );
 }
