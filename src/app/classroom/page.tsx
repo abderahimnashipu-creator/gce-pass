@@ -198,7 +198,8 @@ function ClassroomInner() {
     setSession((s: any) => (s ? { ...s, is_live: false } : s));
   };
 
-  const slide = slides[activeSlide] || { title: session?.title || 'Live Session', bullets: [] };
+  const slide: ParsedSlide = slides[activeSlide] || { title: session?.title || 'Live Session', bullets: [] };
+
   const teacherName = isHost ? userName || 'Lead Instructor' : 'Course Instructor';
 
   if (!joined) {
