@@ -56,14 +56,16 @@ async function extractEntryBytes(buf: ArrayBuffer, entry: ZipEntry): Promise<Uin
   if (entry.method === 0) return compressed;
   const ds = new DecompressionStream('deflate-raw');
   const writer = ds.writable.getWriter();
-  writer.write(compressed);
+  writer.write(compressed as BufferSource);
+
   writer.close();
   const out = await new Response(ds.readable).arrayBuffer();
   return new Uint8Array(out);
 }
 async function compressImageBytes(bytes: Uint8Array, mime: string): Promise<string | undefined> {
   try {
-    const blob = new Blob([bytes], { type: mime });
+    const blob = new Blob([bytes as BlobPart], { type: mime });
+
     const url = URL.createObjectURL(blob);
     const img = await new Promise<HTMLImageElement>((res, rej) => {
       const el = new Image();
