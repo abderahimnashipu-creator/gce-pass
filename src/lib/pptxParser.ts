@@ -2,6 +2,7 @@ export interface ParsedSlide {
   title: string;
   bullets: string[];
   image?: string;
+  images?: string[];
   quiz?: {
     question: string;
     options: string[];
@@ -87,6 +88,21 @@ async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.
   });
 }
 
+const buildSlideQuiz = (title: string, bullets: string[]) => {
+  const candidates = bullets.filter((b) => b.length >= 35 && !/[:;]$/.test(b.trim()));
+  if (candidates.length === 0) return undefined;
+  return {
+    question: `Key takeaway from "${cleanWordCut(title, 65)}"?`,
+    options: [
+      cleanWordCut(candidates[0], 125),
+      'Unrelated background observation',
+      'Opposite experimental outcome',
+      'Not discussed in this section',
+    ],
+    correctIndex: 0,
+  };
+};
+
 export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
   const files = await unzipNative(await file.arrayBuffer());
   const decoder = new TextDecoder();
@@ -98,55 +114,48 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
   const slides: ParsedSlide[] = [];
   for (const path of slidePaths) {
     const doc = parser.parseFromString(decoder.decode(files[path]), 'application/xml');
-    const shapes = Array.from(doc.getElementsByTagName('p:sp'));
-    const lines: string[] = [];
-
-    for (const sp of shapes) {
-      const ph = sp.getElementsByTagName('p:ph')[0];
-      if (ph?.getAttribute('type') === 'sldNum') continue;
-      for (const p of Array.from(sp.getElementsByTagName('a:p'))) {
-        const text = Array.from(p.getElementsByTagName('a:t'))
-          .map((t) => t.textContent || '')
-          .join('')
-          .replace(/^[•\-\*\u2022\u25CF\s]+/, '')
-          .trim();
-        if (!text || /^\d+$/.test(text)) continue;
-        lines.push(text);
+    const sldNumTexts = new Set<string>();
+    for (const sp of Array.from(doc.getElementsByTagName('p:sp'))) {
+      if (sp.getElementsByTagName('p:ph')[0]?.getAttribute('type') === 'sldNum') {
+        sldNumTexts.add(sp.textContent?.trim() || '');
       }
     }
 
-    let image: string | undefined;
+    const lines: string[] = [];
+    for (const p of Array.from(doc.getElementsByTagName('a:p'))) {
+      const text = Array.from(p.getElementsByTagName('a:t'))
+        .map((t) => t.textContent || '')
+        .join('')
+        .replace(/^[•\-\*\u2022\u25CF\s]+/, '')
+        .trim();
+      if (!text || /^\d+$/.test(text) || sldNumTexts.has(text)) continue;
+      if (lines[lines.length - 1] !== text) lines.push(text);
+    }
+
+    const images: string[] = [];
     const relPath = path.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
     if (files[relPath]) {
       const relDoc = parser.parseFromString(decoder.decode(files[relPath]), 'application/xml');
       const imgRels = Array.from(relDoc.getElementsByTagName('Relationship')).filter((r) =>
         (r.getAttribute('Type') || '').endsWith('/image')
       );
-      for (const rel of imgRels) {
+      for (const rel of imgRels.slice(0, 6)) {
         const target = rel.getAttribute('Target')?.replace('../', 'ppt/');
         if (!target || !files[target] || !/\.(png|jpe?g|webp|gif)$/i.test(target)) continue;
         const buf = new Uint8Array(files[target]).buffer as ArrayBuffer;
         const compressed = await compressBlobToSharpWebP(new Blob([buf]), 1600, 0.82);
-        if (compressed) {
-          image = compressed;
-          break;
-        }
+        if (compressed) images.push(compressed);
       }
     }
 
     const title = lines[0] || `Slide ${slides.length + 1}`;
     const bullets = lines.slice(1);
-    const bestFact = bullets.find((b) => b.length > 25) || bullets[0] || title;
-
     slides.push({
       title,
       bullets,
-      image,
-      quiz: {
-        question: `Key takeaway from "${cleanWordCut(title, 65)}"?`,
-        options: [cleanWordCut(bestFact, 120), 'Unrelated background detail', 'Opposite assumption', 'Not covered in this slide'],
-        correctIndex: 0,
-      },
+      image: images[0],
+      images,
+      quiz: buildSlideQuiz(title, bullets),
     });
   }
   return slides;
@@ -192,16 +201,14 @@ export async function parsePdfAsExactSlides(
       .filter((s) => s && !/^\d+$/.test(s));
 
     const title = rawItems[0] || `Slide ${i}`;
-    const bullets = rawItems.slice(1, 8);
+    const bullets = rawItems.slice(1, 10);
+    const imgData = canvas.toDataURL('image/webp', 0.8);
     slides.push({
       title,
       bullets,
-      image: canvas.toDataURL('image/webp', 0.8),
-      quiz: {
-        question: `Key point on Slide ${i}: "${cleanWordCut(title, 60)}"?`,
-        options: [cleanWordCut(bullets[0] || title, 120), 'Unrelated background detail', 'Opposite assumption', 'Not covered on this slide'],
-        correctIndex: 0,
-      },
+      image: imgData,
+      images: [imgData],
+      quiz: buildSlideQuiz(title, bullets),
     });
     onProgress?.(i, total);
   }
