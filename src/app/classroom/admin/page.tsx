@@ -1,215 +1,241 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { parsePptxFile, ParsedSlide } from '@/lib/pptxParser';
+import { ParsedSlide, parsePdfAsExactSlides, parsePptxFile } from '@/lib/pptxParser';
 
-interface EditableSlide extends ParsedSlide {
-  enableCertificate?: boolean;
-}
+const DRAFT_KEY = 'salam_classroom_admin_draft_v1';
+
+const cleanFileNameTitle = (name: string) =>
+  name
+    .replace(/\.(pptx|pdf)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 export default function ClassroomAdminPage() {
   const router = useRouter();
-  const [phone, setPhone] = useState('');
   const [title, setTitle] = useState('');
-  const [subjectMode, setSubjectMode] = useState('general');
-  const [targetLang, setTargetLang] = useState('en');
-  const [rawNotes, setRawNotes] = useState('');
-  const [slides, setSlides] = useState<EditableSlide[]>([]);
-  const [enableCert, setEnableCert] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [pptStatus, setPptStatus] = useState('');
-  const [cleaning, setCleaning] = useState(false);
-  const [createdCode, setCreatedCode] = useState('');
+  const [subjectMode, setSubjectMode] = useState<'academic' | 'language'>('academic');
+  const [targetLang, setTargetLang] = useState('French');
+  const [enableCertificate, setEnableCertificate] = useState(true);
+  const [slides, setSlides] = useState<ParsedSlide[]>([]);
+  const [parsingStatus, setParsingStatus] = useState('');
+  const [launching, setLaunching] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [recentSessions, setRecentSessions] = useState<any[]>([]);
 
   useEffect(() => {
-    const saved = localStorage.getItem('gce_user');
-    if (!saved) { router.push('/login'); return; }
-    const u = JSON.parse(saved);
-    if (u.role !== 'admin') { router.push('/dashboard'); return; }
-    setPhone(u.phone || '');
-  }, [router]);
+    try {
+      const saved = localStorage.getItem(DRAFT_KEY);
+      if (saved) {
+        const d = JSON.parse(saved);
+        if (d.title) setTitle(d.title);
+        if (d.subjectMode) setSubjectMode(d.subjectMode);
+        if (d.targetLang) setTargetLang(d.targetLang);
+        if (typeof d.enableCertificate === 'boolean') setEnableCertificate(d.enableCertificate);
+        if (Array.isArray(d.slides)) setSlides(d.slides);
+      }
+    } catch {}
+    loadSessions();
+  }, []);
 
-  const handlePptUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({ title, subjectMode, targetLang, enableCertificate, slides })
+      );
+    } catch {}
+  }, [title, subjectMode, targetLang, enableCertificate, slides]);
+    const loadSessions = async () => {
+    const { data } = await supabase
+      .from('classroom_sessions')
+      .select('id, room_code, title, is_live, created_at')
+      .order('created_at', { ascending: false })
+      .limit(8);
+    if (data) setRecentSessions(data);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setLoading(true);
-    setPptStatus('Extracting slides & optimizing images...');
+    setErrorMsg('');
     try {
-      const parsed = await parsePptxFile(file);
-      if (!parsed.length) {
-        setPptStatus('No readable slides found in .pptx');
+      let parsed: ParsedSlide[] = [];
+      if (file.name.toLowerCase().endsWith('.pdf')) {
+        setParsingStatus('Rendering exact slides...');
+        parsed = await parsePdfAsExactSlides(file, (done, total) =>
+          setParsingStatus(`Compressing slide ${done} of ${total}...`)
+        );
       } else {
-        setSlides(parsed);
-        if (!title.trim()) setTitle(file.name.replace(/\.pptx$/i, ''));
-        const imgCount = parsed.filter((s) => s.image).length;
-        setPptStatus(`Loaded ${parsed.length} slides (${imgCount} with images)`);
+        setParsingStatus('Extracting slides & diagrams...');
+        parsed = await parsePptxFile(file);
       }
-    } catch {
-      setPptStatus('Could not read .pptx file. Try another deck.');
+      setSlides(parsed);
+      if (!title.trim()) {
+        setTitle(cleanFileNameTitle(file.name));
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to read presentation file.');
+    } finally {
+      setParsingStatus('');
+      e.target.value = '';
     }
-    setLoading(false);
   };
 
-  const handleBuildFromNotes = async () => {
-    if (!rawNotes.trim()) return;
-    setLoading(true);
+  const launchRoom = async () => {
+    if (!title.trim()) return setErrorMsg('Enter a session title first.');
+    setLaunching(true);
+    setErrorMsg('');
     try {
-      const res = await fetch('/api/classroom/structure', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes: rawNotes, title, subjectMode, targetLang }),
+      const code = 'SALAM-' + Math.floor(1000 + Math.random() * 9000);
+      const rawUser = JSON.parse(localStorage.getItem('gce_user') || '{}');
+      const hostPhone = String(rawUser.phone || '237676814422').replace(/\D/g, '').slice(-9);
+      const payloadSlides = {
+        items: slides.length
+          ? slides
+          : [{ title: title.trim(), bullets: ['Welcome to the live interactive session.'] }],
+        enableCertificate,
+      };
+      const { error } = await supabase.from('classroom_sessions').insert({
+        room_code: code,
+        host_phone: hostPhone,
+        title: title.trim(),
+        subject_mode: subjectMode,
+        target_lang: targetLang,
+        slides: payloadSlides,
+        active_slide: 0,
+        focus_locked: false,
+        is_live: true,
       });
-      const data = await res.json();
-      if (Array.isArray(data.slides)) setSlides(data.slides);
-    } catch {}
-    setLoading(false);
+      if (error) throw error;
+      router.push(`/classroom?code=${code}&host=1`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not launch room.');
+      setLaunching(false);
+    }
   };
-    const handleCleanEnded = async () => {
-    setCleaning(true);
+    const cleanEndedSessions = async () => {
     await supabase.from('classroom_sessions').delete().eq('is_live', false);
-    setCleaning(false);
-    alert('Ended rooms cleaned.');
+    loadSessions();
   };
-
-  const handleLaunchRoom = async () => {
-    if (!slides.length) return;
-    setLoading(true);
-    const roomCode = `SALAM-${Math.floor(1000 + Math.random() * 9000)}`;
-    const taggedSlides = slides.map((s, idx) => (idx === 0 ? { ...s, enableCertificate: enableCert } : s));
-    const { error } = await supabase.from('classroom_sessions').insert({
-      room_code: roomCode,
-      host_phone: phone,
-      title: title.trim() || 'Live Seminar Session',
-      subject_mode: subjectMode,
-      target_lang: targetLang,
-      slides: taggedSlides,
-      active_slide: 0,
-      focus_locked: true,
-      is_live: true,
-    });
-    setLoading(false);
-    if (!error) setCreatedCode(roomCode);
-    else alert('Could not launch room: ' + error.message);
-  };
-
-  const updateQuizField = (idx: number, field: 'question' | 'answer', val: string | number) => {
-    setSlides((prev) =>
-      prev.map((s, i) => (i === idx && s.quiz ? { ...s, quiz: { ...s.quiz, [field]: val } } : s))
-    );
-  };
-
-  const updateOption = (sIdx: number, oIdx: number, val: string) => {
-    setSlides((prev) =>
-      prev.map((s, i) => {
-        if (i !== sIdx || !s.quiz) return s;
-        const nextOpts = [...s.quiz.options];
-        nextOpts[oIdx] = val;
-        return { ...s, quiz: { ...s.quiz, options: nextOpts } };
-      })
-    );
-  };
-
-  const removeSlideImage = (idx: number) => {
-    setSlides((prev) => prev.map((s, i) => (i === idx ? { ...s, image: undefined } : s)));
-  };
-    const inviteUrl = typeof window !== 'undefined' && createdCode ? `${window.location.origin}/classroom?room=${createdCode}` : '';
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white p-4 pb-40 max-w-2xl mx-auto space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <span className="text-xs uppercase tracking-wider text-amber-400 font-semibold">Salam Classroom Studio</span>
-          <h1 className="text-xl font-bold">Prepare Live Session</h1>
+    <div className="min-h-screen bg-slate-950 text-white p-4 pb-32 max-w-2xl mx-auto">
+      <div className="flex items-center justify-between mb-4">
+        <button onClick={() => router.push('/dashboard')} className="text-xs text-slate-400 underline">
+          ← Dashboard
+        </button>
+        <span className="text-xs font-bold text-amber-400">SALAM CLASSROOM STUDIO</span>
+      </div>
+
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <label className="block text-xs text-slate-300 font-semibold">Session / Seminar Title</label>
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="e.g. MSc Defense Seminar or Biology Lecture"
+          className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm"
+        />
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setSubjectMode('academic')}
+            className={`py-2 rounded-xl text-xs font-bold border ${
+              subjectMode === 'academic' ? 'bg-emerald-600 border-emerald-400' : 'bg-slate-950 border-slate-800'
+            }`}
+          >
+            🎓 Academic / Seminar
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubjectMode('language')}
+            className={`py-2 rounded-xl text-xs font-bold border ${
+              subjectMode === 'language' ? 'bg-emerald-600 border-emerald-400' : 'bg-slate-950 border-slate-800'
+            }`}
+          >
+            🌍 Language Lab
+          </button>
         </div>
-        <button onClick={handleCleanEnded} disabled={cleaning} className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
-          {cleaning ? 'Cleaning...' : '🧹 Clean Ended'}
+
+        <div className="bg-slate-950 border border-dashed border-slate-700 rounded-xl p-3 space-y-2">
+          <p className="text-xs font-semibold text-amber-300">
+            Upload Presentation (.pdf for Exact Original Layouts OR .pptx for Editable Notes)
+          </p>
+          <input
+            type="file"
+            accept=".pptx,.pdf"
+            onChange={handleFileUpload}
+            className="block w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-amber-500 file:text-slate-950 file:font-bold"
+          />
+          {parsingStatus && <p className="text-xs text-emerald-400 animate-pulse">{parsingStatus}</p>}
+          {slides.length > 0 && (
+            <div className="flex items-center justify-between text-xs text-emerald-300 pt-1">
+              <span>✅ {slides.length} slides ready (auto-saved)</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSlides([]);
+                  setTitle('');
+                  localStorage.removeItem(DRAFT_KEY);
+                }}
+                className="text-rose-400 underline"
+              >
+                Clear Draft
+              </button>
+            </div>
+          )}
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-slate-200 pt-1">
+          <input
+            type="checkbox"
+            checked={enableCertificate}
+            onChange={(e) => setEnableCertificate(e.target.checked)}
+            className="rounded"
+          />
+          🎓 Issue Institutional Attendance Certificate (.doc) at End
+        </label>
+
+        {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
+
+        <button
+          type="button"
+          disabled={launching}
+          onClick={launchRoom}
+          className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm"
+        >
+          {launching ? 'Launching Live Room...' : '🚀 Launch Live Classroom'}
         </button>
       </div>
 
-      {createdCode && (
-        <div className="p-4 rounded-xl bg-emerald-950/70 border border-emerald-500/40 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-emerald-300 font-semibold">ROOM READY</span>
-            <span className="font-mono font-bold text-emerald-400">{createdCode}</span>
-          </div>
-          <p className="text-xs text-slate-300 break-all">{inviteUrl}</p>
-          <div className="flex gap-2">
-            <button onClick={() => navigator.clipboard?.writeText(inviteUrl)} className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-semibold">📋 Copy Invite Link</button>
-            <button onClick={() => router.push(`/classroom?room=${createdCode}`)} className="flex-1 py-2 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">Enter as Teacher ▶</button>
-          </div>
-        </div>
-      )}
-
-      <div className="space-y-3 bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Session Title (e.g. Corporate Finance Seminar)" className="w-full px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm" />
-        <div className="grid grid-cols-2 gap-2">
-          <select value={subjectMode} onChange={(e) => setSubjectMode(e.target.value)} className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-            <option value="general">General / University</option>
-            <option value="language">Language Seminar (EN/FR)</option>
-            <option value="executive">Executive / Advisory</option>
-          </select>
-          <select value={targetLang} onChange={(e) => setTargetLang(e.target.value)} className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs">
-            <option value="en">Primary: English</option>
-            <option value="fr">Primary: Français</option>
-          </select>
-        </div>
-
-        <label className="flex items-center justify-between p-3 rounded-lg bg-slate-950 border border-dashed border-amber-500/50 cursor-pointer">
-          <div>
-            <p className="text-xs font-semibold text-amber-300">📊 Upload PowerPoint (.pptx with images)</p>
-            <p className="text-[11px] text-slate-400">{pptStatus || 'Extracts slide text, diagrams & quizzes on your phone ($0/mo)'}</p>
-          </div>
-          <span className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-xs font-bold">Choose File</span>
-          <input type="file" accept=".pptx" onChange={handlePptUpload} className="hidden" />
-        </label>
-
-        <textarea value={rawNotes} onChange={(e) => setRawNotes(e.target.value)} rows={4} placeholder="Or paste lecture notes / outline here..." className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs" />
-
-        <div className="flex items-center justify-between pt-1">
-          <label className="flex items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={enableCert} onChange={(e) => setEnableCert(e.target.checked)} className="accent-emerald-500" />
-            🎓 Issue Attendance Certificate at End
-          </label>
-          <button onClick={handleBuildFromNotes} disabled={loading || !rawNotes.trim()} className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-semibold disabled:opacity-40">
-            {loading ? 'Working...' : 'Build Slides from Notes'}
-          </button>
-        </div>
-      </div>
-
-      {slides.length > 0 && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-200">Preview & Edit ({slides.length} Slides)</h2>
-            <button onClick={handleLaunchRoom} disabled={loading} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">
-              🚀 Launch Live Room
+      {recentSessions.length > 0 && (
+        <div className="mt-5 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold text-slate-300">Recent Rooms</span>
+            <button onClick={cleanEndedSessions} className="text-xs text-rose-400 underline">
+              Clean Ended
             </button>
           </div>
-
-          {slides.map((s, idx) => (
-            <div key={idx} className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-amber-400">Slide {idx + 1}: {s.title}</span>
-                {s.image && <button onClick={() => removeSlideImage(idx)} className="text-[11px] text-rose-400">Remove Image</button>}
-              </div>
-              {s.image && <img src={s.image} alt={s.title} className="w-full max-h-40 object-contain rounded-lg bg-slate-950 border border-slate-800" />}
-              <ul className="text-xs text-slate-300 list-disc pl-4 space-y-0.5">
-                {s.points.map((pt, i) => <li key={i}>{pt}</li>)}
-              </ul>
-              {s.quiz && (
-                <div className="pt-2 border-t border-slate-800 space-y-1.5">
-                  <input value={s.quiz.question} onChange={(e) => updateQuizField(idx, 'question', e.target.value)} className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-[11px]" />
-                  {s.quiz.options.map((opt, oIdx) => (
-                    <div key={oIdx} className="flex items-center gap-1.5">
-                      <input type="radio" checked={s.quiz!.answer === oIdx} onChange={() => updateQuizField(idx, 'answer', oIdx)} className="accent-emerald-500" />
-                      <input value={opt} onChange={(e) => updateOption(idx, oIdx, e.target.value)} className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-[11px]" />
-                    </div>
-                  ))}
+          <div className="space-y-2">
+            {recentSessions.map((s) => (
+              <div key={s.id} className="flex items-center justify-between text-xs bg-slate-950 p-2.5 rounded-xl">
+                <div>
+                  <p className="font-bold text-white">{s.title}</p>
+                  <p className="text-slate-400">{s.room_code}</p>
                 </div>
-              )}
-            </div>
-          ))}
+                <button
+                  onClick={() => router.push(`/classroom?code=${s.room_code}&host=1`)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-amber-300 font-bold"
+                >
+                  {s.is_live ? 'Rejoin' : 'Open'}
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
