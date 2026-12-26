@@ -216,7 +216,7 @@ export default function ClassroomAdminPage() {
             onChange={(e) => setEnableCertificate(e.target.checked)}
             className="rounded"
           />
-          🎓 Issue Institutional Attendance Certificate (.doc) at End
+          🎓 Issue Institutional Attendance Certificate (.png) at End
         </label>
 
         {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
@@ -231,14 +231,20 @@ export default function ClassroomAdminPage() {
         </button>
       </div>
 
-      {recentSessions.length > 0 && (
-        <div className="mt-5 bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-slate-300">Recent Rooms</span>
-            <button onClick={cleanEndedSessions} className="text-xs text-rose-400 underline">
-              Clean Ended
-            </button>
-          </div>
+      <div className="mt-5 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-bold text-slate-300">Room History ({recentSessions.length})</span>
+          <button
+            type="button"
+            onClick={cleanEndedSessions}
+            className="px-2.5 py-1 rounded-lg bg-rose-950 border border-rose-500/40 text-xs text-rose-300 font-bold"
+          >
+            🧹 Clean Ended
+          </button>
+        </div>
+        {recentSessions.length === 0 ? (
+          <p className="text-xs text-slate-500">No active or recent rooms in database.</p>
+        ) : (
           <div className="space-y-2">
             {recentSessions.map((s) => (
               <div key={s.id} className="flex items-center justify-between text-xs bg-slate-950 p-2.5 rounded-xl">
@@ -255,8 +261,8 @@ export default function ClassroomAdminPage() {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
