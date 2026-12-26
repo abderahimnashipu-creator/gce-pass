@@ -3,6 +3,7 @@ export interface ParsedSlide {
   bullets: string[];
   image?: string;
   images?: string[];
+  isExactVisual?: boolean;
   quiz?: {
     question: string;
     options: string[];
@@ -89,7 +90,7 @@ async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.
 }
 
 const buildSlideQuiz = (title: string, bullets: string[]) => {
-  const candidates = bullets.filter((b) => b.length >= 35 && !/[:;]$/.test(b.trim()));
+  const candidates = bullets.filter((b) => b.length >= 35 && !b.includes(' | ') && !/[:;]$/.test(b.trim()));
   if (candidates.length === 0) return undefined;
   return {
     question: `Key takeaway from "${cleanWordCut(title, 65)}"?`,
@@ -121,8 +122,21 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
       }
     }
 
+    const tableRows: string[] = [];
+    const tableParas = new Set<Element>();
+    for (const tbl of Array.from(doc.getElementsByTagName('a:tbl'))) {
+      for (const tr of Array.from(tbl.getElementsByTagName('a:tr'))) {
+        const cells = Array.from(tr.getElementsByTagName('a:tc')).map((tc) => {
+          Array.from(tc.getElementsByTagName('a:p')).forEach((p) => tableParas.add(p));
+          return Array.from(tc.getElementsByTagName('a:t')).map((t) => t.textContent || '').join('').trim();
+        }).filter(Boolean);
+        if (cells.length) tableRows.push(cells.join(' | '));
+      }
+    }
+
     const lines: string[] = [];
     for (const p of Array.from(doc.getElementsByTagName('a:p'))) {
+      if (tableParas.has(p)) continue;
       const text = Array.from(p.getElementsByTagName('a:t'))
         .map((t) => t.textContent || '')
         .join('')
@@ -149,7 +163,7 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
     }
 
     const title = lines[0] || `Slide ${slides.length + 1}`;
-    const bullets = lines.slice(1);
+    const bullets = [...lines.slice(1), ...tableRows];
     slides.push({
       title,
       bullets,
@@ -202,12 +216,13 @@ export async function parsePdfAsExactSlides(
 
     const title = rawItems[0] || `Slide ${i}`;
     const bullets = rawItems.slice(1, 10);
-    const imgData = canvas.toDataURL('image/webp', 0.8);
+    const imgData = canvas.toDataURL('image/webp', 0.82);
     slides.push({
       title,
       bullets,
       image: imgData,
       images: [imgData],
+      isExactVisual: true,
       quiz: buildSlideQuiz(title, bullets),
     });
     onProgress?.(i, total);
