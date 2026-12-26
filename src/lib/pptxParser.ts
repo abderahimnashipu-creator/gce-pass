@@ -1,5 +1,3 @@
-import JSZip from 'jszip';
-
 export interface ParsedSlide {
   title: string;
   bullets: string[];
@@ -17,6 +15,36 @@ const cleanWordCut = (txt: string, max = 120): string => {
   return clean.slice(0, max).replace(/\s+\S*$/, '') + '...';
 };
 
+async function unzipNative(buffer: ArrayBuffer): Promise<Record<string, Uint8Array>> {
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  const files: Record<string, Uint8Array> = {};
+  let offset = 0;
+
+  while (offset + 30 <= bytes.length) {
+    if (view.getUint32(offset, true) !== 0x04034b50) break;
+    const method = view.getUint16(offset + 8, true);
+    const compSize = view.getUint32(offset + 18, true);
+    const nameLen = view.getUint16(offset + 26, true);
+    const extraLen = view.getUint16(offset + 28, true);
+    const name = new TextDecoder().decode(bytes.slice(offset + 30, offset + 30 + nameLen));
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const raw = bytes.slice(dataStart, dataStart + compSize);
+    offset = dataStart + compSize;
+
+    if (method === 0) {
+      files[name] = raw;
+    } else if (method === 8) {
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      writer.write(raw);
+      writer.close();
+      const out = await new Response(ds.readable).arrayBuffer();
+      files[name] = new Uint8Array(out);
+    }
+  }
+  return files;
+}
 async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.82): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
@@ -41,26 +69,25 @@ async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.
     img.src = url;
   });
 }
+
 export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
-  const zip = await JSZip.loadAsync(file);
-  const slidePaths = Object.keys(zip.files)
+  const files = await unzipNative(await file.arrayBuffer());
+  const decoder = new TextDecoder();
+  const parser = new DOMParser();
+  const slidePaths = Object.keys(files)
     .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
     .sort((a, b) => Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0));
 
-  const parser = new DOMParser();
   const slides: ParsedSlide[] = [];
-
   for (const path of slidePaths) {
-    const xmlText = await zip.files[path].async('text');
-    const doc = parser.parseFromString(xmlText, 'application/xml');
+    const doc = parser.parseFromString(decoder.decode(files[path]), 'application/xml');
     const shapes = Array.from(doc.getElementsByTagName('p:sp'));
     const lines: string[] = [];
 
     for (const sp of shapes) {
       const ph = sp.getElementsByTagName('p:ph')[0];
       if (ph?.getAttribute('type') === 'sldNum') continue;
-      const paras = Array.from(sp.getElementsByTagName('a:p'));
-      for (const p of paras) {
+      for (const p of Array.from(sp.getElementsByTagName('a:p'))) {
         const text = Array.from(p.getElementsByTagName('a:t'))
           .map((t) => t.textContent || '')
           .join('')
@@ -73,15 +100,14 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
 
     let image: string | undefined;
     const relPath = path.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
-    if (zip.files[relPath]) {
-      const relDoc = parser.parseFromString(await zip.files[relPath].async('text'), 'application/xml');
+    if (files[relPath]) {
+      const relDoc = parser.parseFromString(decoder.decode(files[relPath]), 'application/xml');
       const imgRel = Array.from(relDoc.getElementsByTagName('Relationship')).find((r) =>
         (r.getAttribute('Type') || '').endsWith('/image')
       );
       const target = imgRel?.getAttribute('Target')?.replace('../', 'ppt/');
-      if (target && zip.files[target]) {
-        const blob = await zip.files[target].async('blob');
-        image = await compressBlobToSharpWebP(blob, 1600, 0.82);
+      if (target && files[target]) {
+        image = await compressBlobToSharpWebP(new Blob([files[target]]), 1600, 0.82);
       }
     }
 
@@ -95,12 +121,7 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
       image,
       quiz: {
         question: `Key takeaway from "${cleanWordCut(title, 65)}"?`,
-        options: [
-          cleanWordCut(bestFact, 120),
-          'Unrelated background detail',
-          'Opposite assumption',
-          'Not covered in this slide',
-        ],
+        options: [cleanWordCut(bestFact, 120), 'Unrelated background detail', 'Opposite assumption', 'Not covered in this slide'],
         correctIndex: 0,
       },
     });
@@ -127,8 +148,7 @@ export async function parsePdfAsExactSlides(
   const pdfjsLib = (window as unknown as { pdfjsLib: any }).pdfjsLib;
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerCdn;
 
-  const buf = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
   const total = pdf.numPages;
   const slides: ParsedSlide[] = [];
 
@@ -141,8 +161,7 @@ export async function parsePdfAsExactSlides(
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(vp.width);
     canvas.height = Math.round(vp.height);
-    const ctx = canvas.getContext('2d')!;
-    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    await page.render({ canvasContext: canvas.getContext('2d')!, viewport: vp }).promise;
 
     const textContent = await page.getTextContent();
     const rawItems = (textContent.items as { str: string }[])
@@ -151,20 +170,13 @@ export async function parsePdfAsExactSlides(
 
     const title = rawItems[0] || `Slide ${i}`;
     const bullets = rawItems.slice(1, 8);
-    const image = canvas.toDataURL('image/webp', 0.8);
-
     slides.push({
       title,
       bullets,
-      image,
+      image: canvas.toDataURL('image/webp', 0.8),
       quiz: {
         question: `Key point on Slide ${i}: "${cleanWordCut(title, 60)}"?`,
-        options: [
-          cleanWordCut(bullets[0] || title, 120),
-          'Unrelated background detail',
-          'Opposite assumption',
-          'Not covered on this slide',
-        ],
+        options: [cleanWordCut(bullets[0] || title, 120), 'Unrelated background detail', 'Opposite assumption', 'Not covered on this slide'],
         correctIndex: 0,
       },
     });
