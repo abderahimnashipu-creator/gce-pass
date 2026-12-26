@@ -117,12 +117,12 @@ export default function ClassroomAdminPage() {
       setLaunching(false);
     }
   };
-    const cleanEndedSessions = async () => {
+
+  const cleanEndedSessions = async () => {
     await supabase.from('classroom_sessions').delete().eq('is_live', false);
     loadSessions();
   };
-
-  return (
+    return (
     <div className="min-h-screen bg-slate-950 text-white p-4 pb-32 max-w-2xl mx-auto">
       <div className="flex items-center justify-between mb-4">
         <button onClick={() => router.push('/dashboard')} className="text-xs text-slate-400 underline">
@@ -136,7 +136,7 @@ export default function ClassroomAdminPage() {
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="e.g. MSc Defense Seminar or Biology Lecture"
+          placeholder="e.g. MSc Defense Seminar or Arabic/French Class"
           className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm"
         />
 
@@ -160,6 +160,25 @@ export default function ClassroomAdminPage() {
             🌍 Language Lab
           </button>
         </div>
+
+        {subjectMode === 'language' && (
+          <div className="grid grid-cols-3 gap-2 pt-1">
+            {(['French', 'Arabic (عربي)', 'English'] as const).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => setTargetLang(lang)}
+                className={`py-2 rounded-xl text-xs font-bold border ${
+                  targetLang === lang
+                    ? 'bg-amber-500 text-slate-950 border-amber-300'
+                    : 'bg-slate-950 border-slate-800 text-slate-300'
+                }`}
+              >
+                {lang}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="bg-slate-950 border border-dashed border-slate-700 rounded-xl p-3 space-y-2">
           <p className="text-xs font-semibold text-amber-300">
