@@ -291,12 +291,7 @@ function ClassroomInner() {
             {boardMode === 'draw' && (
               <div className="flex items-center gap-1 pl-1">
                 {['#ef4444', '#2563eb', '#111827', '#16a34a'].map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => setPenColor(c)}
-                    style={{ backgroundColor: c }}
-                    className={`w-4 h-4 rounded-full border ${penColor === c ? 'border-white scale-110' : 'border-slate-500'}`}
-                  />
+                  <button key={c} onClick={() => setPenColor(c)} style={{ backgroundColor: c }} className={`w-4 h-4 rounded-full border ${penColor === c ? 'border-white scale-110' : 'border-slate-500'}`} />
                 ))}
               </div>
             )}
@@ -307,17 +302,11 @@ function ClassroomInner() {
             )}
           </div>
           <div className="flex items-center gap-1">
-            <button
-              onClick={() => { const nb = !blankBoard; setBlankBoard(nb); broadcast({ blankBoard: nb }); }}
-              className={`px-2.5 py-1 rounded-lg font-bold ${blankBoard ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}
-            >
+            <button onClick={() => { const nb = !blankBoard; setBlankBoard(nb); broadcast({ blankBoard: nb }); }} className={`px-2.5 py-1 rounded-lg font-bold ${blankBoard ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>
               {blankBoard ? '📑 Show Slide' : '⬜ Blank Board'}
             </button>
             {slide.quiz && (
-              <button
-                onClick={() => { const nq = !quizOpen; setQuizOpen(nq); broadcast({ quizOpen: nq }); }}
-                className={`px-2.5 py-1 rounded-lg font-bold ${quizOpen ? 'bg-purple-600' : 'bg-slate-800'}`}
-              >
+              <button onClick={() => { const nq = !quizOpen; setQuizOpen(nq); broadcast({ quizOpen: nq }); }} className={`px-2.5 py-1 rounded-lg font-bold ${quizOpen ? 'bg-purple-600' : 'bg-slate-800'}`}>
                 🎯 {quizOpen ? 'Close' : 'Quiz'}
               </button>
             )}
@@ -369,12 +358,7 @@ function ClassroomInner() {
             { id: 'ar', label: 'عربي AR' },
             { id: 'en', label: 'EN' },
           ] as const).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setTranslateLang(opt.id)}
-              className={`px-2.5 py-1 rounded-lg font-bold ${translateLang === opt.id ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-            >
+            <button key={opt.id} type="button" onClick={() => setTranslateLang(opt.id)} className={`px-2.5 py-1 rounded-lg font-bold ${translateLang === opt.id ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}>
               {opt.label}
             </button>
           ))}
@@ -405,23 +389,17 @@ function ClassroomInner() {
               <div className={`grid gap-2 ${slideImages.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 {slideImages.map((imgSrc, idx) => (
                   <div key={idx} className="relative rounded-xl overflow-hidden bg-black border border-slate-700">
-                    <img src={imgSrc} alt={`${slide.title} ${idx + 1}`} className="w-full max-h-[360px] object-contain mx-auto" />
-                    <button
-                      type="button"
-                      onClick={() => { setZoomImg(imgSrc); setZoomScale(2); setZoomOffset({ x: 0, y: 0 }); }}
-                      className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 text-[11px] font-bold"
-                    >
+                    <img src={imgSrc} alt={`${slide.title} ${idx + 1}`} className="w-full max-h-[380px] object-contain mx-auto" />
+                    <button type="button" onClick={() => { setZoomImg(imgSrc); setZoomScale(2); setZoomOffset({ x: 0, y: 0 }); }} className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 text-[11px] font-bold">
                       🔍 Zoom
                     </button>
                   </div>
                 ))}
               </div>
             )}
-            {slide.bullets?.length > 0 && (
+            {!slide.isExactVisual && slide.bullets?.length > 0 && (
               <ul className="space-y-2 text-sm text-slate-200 list-disc pl-5">
-                {slide.bullets.map((b, idx) => (
-                  <li key={idx}>{b}</li>
-                ))}
+                {slide.bullets.map((b, idx) => <li key={idx}>{b}</li>)}
               </ul>
             )}
             {translateLang !== 'off' && (
@@ -481,7 +459,7 @@ function ClassroomInner() {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 mb-24">
         <button disabled={activeSlide === 0} onClick={() => changeSlide(activeSlide - 1)} className="flex-1 py-2.5 rounded-xl bg-slate-800 disabled:opacity-40 text-xs font-bold">◄ Prev Slide</button>
         <button disabled={activeSlide >= slides.length - 1} onClick={() => changeSlide(activeSlide + 1)} className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 disabled:opacity-40 text-xs font-bold">Next Slide ►</button>
       </div>
