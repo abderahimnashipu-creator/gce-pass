@@ -100,13 +100,16 @@ export default function ClassroomAdminPage() {
           : [{ title: cleanTitle, bullets: ['Welcome to the live interactive session.'] }],
         enableCertificate,
       };
+      const safeSlides = JSON.parse(
+        JSON.stringify(payloadSlides).replace(/\\u0000/g, '').replace(/[\uD800-\uDFFF]/g, '')
+      );
       const { error } = await supabase.from('classroom_sessions').insert({
         room_code: code,
         host_phone: hostPhone,
         title: cleanTitle,
         subject_mode: subjectMode,
         target_lang: targetLang,
-        slides: payloadSlides,
+        slides: safeSlides,
         active_slide: 0,
         focus_locked: false,
         is_live: true,
