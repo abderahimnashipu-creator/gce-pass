@@ -77,7 +77,7 @@ function ClassroomInner() {
   const streamRef = useRef<MediaStream | null>(null);
   const channelRef = useRef<any>(null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
-    useEffect(() => {
+  useEffect(() => {
     const raw = JSON.parse(localStorage.getItem('gce_user') || '{}');
     if (raw.full_name || raw.name) setUserName(raw.full_name || raw.name);
     if (raw.role === 'admin') setIsHost(true);
@@ -89,7 +89,10 @@ function ClassroomInner() {
       .eq('room_code', roomCode)
       .single()
       .then(async ({ data }) => {
-        if (!data) return setExpiredReason('Room not found or already cleaned.');
+        if (!data) {
+          setSession({ is_live: false, title: 'Closed Session' });
+          return setExpiredReason('Room not found or permanently closed.');
+        }
         const host9 = String(data.host_phone || '').replace(/\D/g, '').slice(-9);
         const my9 = String(raw.phone || '').replace(/\D/g, '').slice(-9);
         const amHost = raw.role === 'admin' || isHostParam || (!!host9 && host9 === my9);
@@ -101,12 +104,12 @@ function ClassroomInner() {
         const anchorMs = sched ? Math.max(createdMs, new Date(sched).getTime()) : createdMs;
         const maxAgeMs = sched ? 48 * 3600 * 1000 : 4 * 3600 * 1000;
 
-        if (Date.now() - anchorMs > maxAgeMs) {
+        if (!data.is_live || Date.now() - anchorMs > maxAgeMs) {
           if (data.is_live) {
             await supabase.from('classroom_sessions').update({ is_live: false }).eq('room_code', roomCode);
           }
           setSession({ ...data, is_live: false });
-          setExpiredReason('This live link has automatically expired to protect bandwidth.');
+          setExpiredReason('This live link has closed or expired.');
         } else {
           setSession(data);
         }
@@ -126,8 +129,7 @@ function ClassroomInner() {
       });
   }, [roomCode]);
 
-    const logSimuliveEvent = (ev: Record<string, any>) => {
-
+  const logSimuliveEvent = (ev: Record<string, any>) => {
     if (!recordingSimulive) return;
     recEventsRef.current.push({ ...ev, t: Date.now() - recStartRef.current } as SimuliveEvent);
   };
@@ -164,7 +166,7 @@ function ClassroomInner() {
     setSimuliveData(bundle);
     const updatedSlides = { items: slides, enableCertificate, scheduledAt, simulive: bundle };
     await supabase.from('classroom_sessions').update({ slides: updatedSlides }).eq('room_code', roomCode);
-    alert(audioDataUrl ? '✅ Simulive lecture saved! Students can replay it automatically.' : '⚠️ Audio exceeded 15-min cloud cap; slide & laser timings saved.');
+    alert(audioDataUrl ? '✅ Simulive lecture saved!' : '⚠️ Audio exceeded 15-min cloud cap; slide & laser timings saved.');
   };
     const startSimulivePlayback = () => {
     if (!simuliveData || playingSimulive) return;
@@ -324,6 +326,12 @@ function ClassroomInner() {
     setSession((s: any) => (s ? { ...s, is_live: false } : s));
   };
 
+  const permanentlyWipeLink = async () => {
+    await supabase.from('classroom_sessions').delete().eq('room_code', roomCode);
+    await supabase.from('classroom_sessions').update({ title: '[ARCHIVED]', slides: null, is_live: false }).eq('room_code', roomCode);
+    router.push('/classroom/admin');
+  };
+
   const shareInvite = () => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const msg = buildInviteShareText({ title: session?.title || 'Live Class', roomCode, scheduledAt: scheduledAt || undefined, origin });
@@ -337,6 +345,17 @@ function ClassroomInner() {
   const isBeforeSchedule = scheduledAt && Date.now() < new Date(scheduledAt).getTime() && !isHost;
 
   if (!joined) {
+    if (session && session.is_live === false && !isHost) {
+      return (
+        <div className="min-h-screen bg-slate-950 text-white p-6 flex flex-col justify-center items-center text-center max-w-md mx-auto space-y-4">
+          <span className="text-4xl">🔒</span>
+          <h1 className="text-lg font-extrabold text-rose-400">Session Closed by Instructor</h1>
+          <p className="text-xs text-slate-400">Room <b>{roomCode}</b> has ended and is no longer accepting participants.</p>
+          <button onClick={() => router.push('/')} className="px-5 py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-white">Return Home</button>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-slate-950 text-white p-5 flex flex-col justify-center max-w-md mx-auto space-y-4">
         <span className="text-xs font-bold text-amber-400">SALAM CLASSROOM • {roomCode}</span>
@@ -344,7 +363,7 @@ function ClassroomInner() {
         {expiredReason && <div className="p-3 rounded-xl bg-rose-950 border border-rose-500/40 text-xs text-rose-200">{expiredReason}</div>}
         {isBeforeSchedule && (
           <div className="p-3 rounded-xl bg-purple-950 border border-purple-500/40 text-xs text-purple-200">
-            🗓️ Scheduled Simulive starts at <b>{new Date(scheduledAt!).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</b>. Enter your name below to wait in lobby.
+            🗓️ Scheduled Simulive starts at <b>{new Date(scheduledAt!).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</b>.
           </div>
         )}
         <input value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="Enter Your Full Name (for Attendance & Certificate)" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-3 text-sm" />
@@ -353,7 +372,7 @@ function ClassroomInner() {
           📶 3G Data-Saver Audio Mode (&lt;15 KB/sec)
         </label>
         <button onClick={() => userName.trim() && setJoined(true)} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm">
-          {session?.is_live === false ? 'Open Session Archive & Downloads' : 'Join Live Session'}
+          {session?.is_live === false ? 'Open Host Archive & Downloads' : 'Join Live Session'}
         </button>
       </div>
     );
@@ -430,8 +449,7 @@ function ClassroomInner() {
           </div>
         </div>
       )}
-
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <div className="relative bg-slate-900 border border-slate-800 rounded-xl overflow-hidden h-24 flex items-center justify-center">
           <video ref={localVideoRef} autoPlay muted playsInline className={`w-full h-full object-cover ${camOn ? '' : 'hidden'}`} />
           {!camOn && <span className="text-xs text-slate-400 font-bold">{isHost ? '👨‍🏫' : '🎓'} {userName}</span>}
@@ -447,12 +465,13 @@ function ClassroomInner() {
 
       {session?.is_live === false && (
         <div className="bg-emerald-950/70 border border-emerald-500/40 rounded-2xl p-4 space-y-2">
-          <p className="text-xs font-bold text-emerald-300">✅ Session Ended — Official Records &amp; Offline Replay</p>
+          <p className="text-xs font-bold text-emerald-300">✅ Session Ended — Official Records &amp; Link Control</p>
           <div className="flex flex-wrap gap-2">
             <button onClick={() => downloadStudyPackDoc({ title: session.title, roomCode, teacherName, slides })} className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">📘 Study Pack (.doc)</button>
             <button onClick={() => downloadAttendanceRegisterDoc({ title: session.title, roomCode, teacherName, records: attendance })} className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">📋 Attendance (.doc)</button>
             {enableCertificate && <button onClick={() => downloadCertificateDoc({ studentName: userName, title: session.title, roomCode, teacherName })} className="px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">🎓 Certificate (.png)</button>}
             <button onClick={downloadOfflineReplayHtml} className="px-3 py-2 rounded-xl bg-sky-500 text-slate-950 text-xs font-bold">📥 Offline Replay (.html)</button>
+            {isHost && <button onClick={permanentlyWipeLink} className="px-3 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold">🗑️ Permanently Wipe Link</button>}
           </div>
         </div>
       )}
@@ -515,8 +534,7 @@ function ClassroomInner() {
             )}
           </div>
         )}
-
-        {boardMode === 'laser' && (
+                {boardMode === 'laser' && (
           <div className="h-16 flex items-center justify-center text-[11px] text-rose-300/75 font-medium border-t border-dashed border-rose-500/30 mt-2">
             👆 Thumb rest zone — laser floats above your fingertip
           </div>
