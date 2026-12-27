@@ -64,7 +64,7 @@ async function unzipNative(buffer: ArrayBuffer): Promise<Record<string, Uint8Arr
   }
   return files;
 }
-async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1600, quality = 0.82): Promise<string | undefined> {
+export async function compressBlobToSharpWebP(blob: Blob, maxWidth = 1400, quality = 0.8): Promise<string | undefined> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
     const img = new Image();
@@ -104,6 +104,41 @@ const buildSlideQuiz = (title: string, bullets: string[]) => {
   };
 };
 
+export async function parseDocxFile(file: File): Promise<ParsedSlide[]> {
+  const files = await unzipNative(await file.arrayBuffer());
+  if (!files['word/document.xml']) throw new Error('Invalid .docx file.');
+  const decoder = new TextDecoder();
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(decoder.decode(files['word/document.xml']), 'application/xml');
+
+  const paras = Array.from(doc.getElementsByTagName('w:p'))
+    .map((p) => Array.from(p.getElementsByTagName('w:t')).map((t) => t.textContent || '').join('').trim())
+    .filter(Boolean);
+
+  const mediaKeys = Object.keys(files).filter((k) => /^word\/media\/.+\.(png|jpe?g|webp|gif)$/i.test(k));
+  const mediaImages: string[] = [];
+  for (const mk of mediaKeys.slice(0, 8)) {
+    const buf = new Uint8Array(files[mk]).buffer as ArrayBuffer;
+    const comp = await compressBlobToSharpWebP(new Blob([buf]), 1400, 0.8);
+    if (comp) mediaImages.push(comp);
+  }
+
+  const slides: ParsedSlide[] = [];
+  for (let i = 0; i < paras.length; i += 6) {
+    const chunk = paras.slice(i, i + 6);
+    const title = chunk[0] || `Section ${slides.length + 1}`;
+    const bullets = chunk.slice(1);
+    const img = mediaImages[slides.length];
+    slides.push({
+      title,
+      bullets,
+      image: img,
+      images: img ? [img] : [],
+      quiz: buildSlideQuiz(title, bullets),
+    });
+  }
+  return slides.length ? slides : [{ title: file.name.replace(/\.docx$/i, ''), bullets: ['Empty Word document'] }];
+}
 export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
   const files = await unzipNative(await file.arrayBuffer());
   const decoder = new TextDecoder();
@@ -122,26 +157,9 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
       }
     }
 
-    const tableRows: string[] = [];
-    const tableParas = new Set<Element>();
-    for (const tbl of Array.from(doc.getElementsByTagName('a:tbl'))) {
-      for (const tr of Array.from(tbl.getElementsByTagName('a:tr'))) {
-        const cells = Array.from(tr.getElementsByTagName('a:tc')).map((tc) => {
-          Array.from(tc.getElementsByTagName('a:p')).forEach((p) => tableParas.add(p));
-          return Array.from(tc.getElementsByTagName('a:t')).map((t) => t.textContent || '').join('').trim();
-        }).filter(Boolean);
-        if (cells.length) tableRows.push(cells.join(' | '));
-      }
-    }
-
     const lines: string[] = [];
     for (const p of Array.from(doc.getElementsByTagName('a:p'))) {
-      if (tableParas.has(p)) continue;
-      const text = Array.from(p.getElementsByTagName('a:t'))
-        .map((t) => t.textContent || '')
-        .join('')
-        .replace(/^[•\-\*\u2022\u25CF\s]+/, '')
-        .trim();
+      const text = Array.from(p.getElementsByTagName('a:t')).map((t) => t.textContent || '').join('').replace(/^[•\-\*\u2022\u25CF\s]+/, '').trim();
       if (!text || /^\d+$/.test(text) || sldNumTexts.has(text)) continue;
       if (lines[lines.length - 1] !== text) lines.push(text);
     }
@@ -150,45 +168,28 @@ export async function parsePptxFile(file: File): Promise<ParsedSlide[]> {
     const relPath = path.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
     if (files[relPath]) {
       const relDoc = parser.parseFromString(decoder.decode(files[relPath]), 'application/xml');
-      const imgRels = Array.from(relDoc.getElementsByTagName('Relationship')).filter((r) =>
-        (r.getAttribute('Type') || '').endsWith('/image')
-      );
+      const imgRels = Array.from(relDoc.getElementsByTagName('Relationship')).filter((r) => (r.getAttribute('Type') || '').endsWith('/image'));
       for (const rel of imgRels.slice(0, 6)) {
         const target = rel.getAttribute('Target')?.replace('../', 'ppt/');
         if (!target || !files[target] || !/\.(png|jpe?g|webp|gif)$/i.test(target)) continue;
         const buf = new Uint8Array(files[target]).buffer as ArrayBuffer;
-        const compressed = await compressBlobToSharpWebP(new Blob([buf]), 1600, 0.82);
+        const compressed = await compressBlobToSharpWebP(new Blob([buf]), 1400, 0.8);
         if (compressed) images.push(compressed);
       }
     }
 
     const title = lines[0] || `Slide ${slides.length + 1}`;
-    const bullets = [...lines.slice(1), ...tableRows];
-    slides.push({
-      title,
-      bullets,
-      image: images[0],
-      images,
-      quiz: buildSlideQuiz(title, bullets),
-    });
+    const bullets = lines.slice(1);
+    slides.push({ title, bullets, image: images[0], images, quiz: buildSlideQuiz(title, bullets) });
   }
   return slides;
 }
-export async function parsePdfAsExactSlides(
-  file: File,
-  onProgress?: (done: number, total: number) => void
-): Promise<ParsedSlide[]> {
-  const cdns = [
-    {
-      lib: ['https:', '', 'unpkg.com', 'pdfjs-dist@3.11.174', 'build', 'pdf.min.js'].join('/'),
-      worker: ['https:', '', 'unpkg.com', 'pdfjs-dist@3.11.174', 'build', 'pdf.worker.min.js'].join('/'),
-    },
-    {
-      lib: ['https:', '', 'cdn.jsdelivr.net', 'npm', 'pdfjs-dist@3.11.174', 'build', 'pdf.min.js'].join('/'),
-      worker: ['https:', '', 'cdn.jsdelivr.net', 'npm', 'pdfjs-dist@3.11.174', 'build', 'pdf.worker.min.js'].join('/'),
-    },
-  ];
 
+export async function parsePdfAsExactSlides(file: File, onProgress?: (done: number, total: number) => void): Promise<ParsedSlide[]> {
+  const cdns = [
+    { lib: ['https:', '', 'unpkg.com', 'pdfjs-dist@3.11.174', 'build', 'pdf.min.js'].join('/'), worker: ['https:', '', 'unpkg.com', 'pdfjs-dist@3.11.174', 'build', 'pdf.worker.min.js'].join('/') },
+    { lib: ['https:', '', 'cdn.jsdelivr.net', 'npm', 'pdfjs-dist@3.11.174', 'build', 'pdf.min.js'].join('/'), worker: ['https:', '', 'cdn.jsdelivr.net', 'npm', 'pdfjs-dist@3.11.174', 'build', 'pdf.worker.min.js'].join('/') },
+  ];
   let activeWorker = cdns[0].worker;
   if (!(window as unknown as Record<string, unknown>).pdfjsLib) {
     let loaded = false;
@@ -209,10 +210,8 @@ export async function parsePdfAsExactSlides(
     }
     if (!loaded) throw new Error('Check internet connection and retry PDF upload.');
   }
-
   const pdfjsLib = (window as unknown as { pdfjsLib: any }).pdfjsLib;
   pdfjsLib.GlobalWorkerOptions.workerSrc = activeWorker;
-
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
   const total = pdf.numPages;
   const slides: ParsedSlide[] = [];
@@ -222,28 +221,16 @@ export async function parsePdfAsExactSlides(
     const baseVp = page.getViewport({ scale: 1 });
     const scale = Math.min(2.2, 1400 / Math.max(baseVp.width, 1));
     const vp = page.getViewport({ scale });
-
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(vp.width);
     canvas.height = Math.round(vp.height);
     await page.render({ canvasContext: canvas.getContext('2d')!, viewport: vp }).promise;
-
     const textContent = await page.getTextContent();
-    const rawItems = (textContent.items as { str: string }[])
-      .map((it) => it.str.trim())
-      .filter((s) => s && !/^\d+$/.test(s));
-
+    const rawItems = (textContent.items as { str: string }[]).map((it) => it.str.trim()).filter((s) => s && !/^\d+$/.test(s));
     const title = rawItems[0] || `Slide ${i}`;
     const bullets = rawItems.slice(1, 10);
     const imgData = canvas.toDataURL('image/webp', 0.8);
-    slides.push({
-      title,
-      bullets,
-      image: imgData,
-      images: [imgData],
-      isExactVisual: true,
-      quiz: buildSlideQuiz(title, bullets),
-    });
+    slides.push({ title, bullets, image: imgData, images: [imgData], isExactVisual: true, quiz: buildSlideQuiz(title, bullets) });
     onProgress?.(i, total);
   }
   return slides;
