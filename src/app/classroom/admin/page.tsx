@@ -38,6 +38,8 @@ export default function ClassroomAdminPage() {
   const [parsingStatus, setParsingStatus] = useState('');
   const [launching, setLaunching] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [recentSessions, setRecentSessions] = useState<any[]>([]);
 
@@ -68,13 +70,19 @@ export default function ClassroomAdminPage() {
     } catch {}
   }, [roomCode, title, subjectMode, targetLang, enableCertificate, scheduledAt, uploadedFileName, slides]);
     const loadSessions = async () => {
-    const { data } = await supabase
-      .from('classroom_sessions')
-      .select('id, room_code, title, is_live, created_at')
-      .neq('title', '[ARCHIVED]')
-      .order('created_at', { ascending: false })
-      .limit(10);
-    if (data) setRecentSessions(data);
+    setRefreshing(true);
+    try {
+      const { data } = await supabase
+        .from('classroom_sessions')
+        .select('id, room_code, title, is_live, created_at')
+        .neq('title', '[ARCHIVED]')
+        .order('created_at', { ascending: false })
+        .limit(10);
+      if (data) setRecentSessions(data);
+      setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -329,11 +337,16 @@ export default function ClassroomAdminPage() {
       </div>
 
       <div className="mt-5 mb-20 bg-slate-900 border border-slate-800 rounded-2xl p-4">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-bold text-slate-300">Room History ({recentSessions.length})</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <span className="text-xs font-bold text-slate-300">Room History ({recentSessions.length})</span>
+            {lastSyncedAt && <p className="text-[10px] text-slate-500">Synced {lastSyncedAt}</p>}
+          </div>
           <div className="flex items-center gap-1.5">
-            <button type="button" onClick={loadSessions} className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-sky-300 font-bold">🔄 Refresh</button>
-            <button type="button" disabled={cleaning} onClick={cleanEndedSessions} className="px-2.5 py-1 rounded-lg bg-rose-950 border border-rose-500/40 text-xs text-rose-300 font-bold">
+            <button type="button" disabled={refreshing} onClick={loadSessions} className="px-2.5 py-1 rounded-lg bg-slate-800 active:scale-95 text-xs text-sky-300 font-bold">
+              {refreshing ? '⏳ Syncing...' : '🔄 Refresh'}
+            </button>
+            <button type="button" disabled={cleaning} onClick={cleanEndedSessions} className="px-2.5 py-1 rounded-lg bg-rose-950 border border-rose-500/40 active:scale-95 text-xs text-rose-300 font-bold">
               {cleaning ? 'Cleaning...' : '🧹 Clean Ended'}
             </button>
           </div>
