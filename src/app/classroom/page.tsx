@@ -126,7 +126,8 @@ function ClassroomInner() {
       });
   }, [roomCode]);
 
-  const logSimuliveEvent = (ev: Omit<SimuliveEvent, 't'>) => {
+    const logSimuliveEvent = (ev: Record<string, any>) => {
+
     if (!recordingSimulive) return;
     recEventsRef.current.push({ ...ev, t: Date.now() - recStartRef.current } as SimuliveEvent);
   };
