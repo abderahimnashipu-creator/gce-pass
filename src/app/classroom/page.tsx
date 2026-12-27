@@ -12,10 +12,14 @@ import {
 } from '@/lib/classroomDocExport';
 import { SlideLang, translateSlideContent } from '@/lib/classroomTranslate';
 import { buildInviteShareText, encodeAudioBlobToDataUrl, SimuliveBundle, SimuliveEvent } from '@/lib/simuliveEngine';
+import { evaluateGeoAttendance, GeoPoint, requestCurrentCoords } from '@/lib/geoAttendance';
 
 type BoardMode = 'scroll' | 'laser' | 'draw';
 type Stroke = { points: { x: number; y: number }[]; color: string };
-type QaItem = { id: string; author: string; text: string; answered?: boolean };
+type QaItem = { id: string; author: string; text: string };
+type PeerInfo = { id: string; name: string; role: string; handRaised?: boolean; geoNote?: string; status?: 'PRESENT' | 'ABSENT'; joinedAt?: string };
+
+const ICE_SERVERS = [{ urls: ['stun:stun', 'l', 'google', 'com:19302'].join('.') }];
 
 function ClassroomInner() {
   const router = useRouter();
@@ -24,10 +28,13 @@ function ClassroomInner() {
   const isHostParam = params.get('host') === '1';
   const autoRecordParam = params.get('record') === '1';
 
+  const myPeerIdRef = useRef<string>('p_' + Math.random().toString(36).slice(2, 9));
   const [session, setSession] = useState<any>(null);
   const [slides, setSlides] = useState<ParsedSlide[]>([]);
   const [enableCertificate, setEnableCertificate] = useState(true);
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
+  const [geoFence, setGeoFence] = useState<{ enabled: boolean; lat: number; lng: number; radiusM: number } | null>(null);
+  const [myGeoResult, setMyGeoResult] = useState<{ status: 'PRESENT' | 'ABSENT'; distanceM?: number; note: string } | null>(null);
   const [simuliveData, setSimuliveData] = useState<SimuliveBundle | null>(null);
   const [expiredReason, setExpiredReason] = useState('');
 
@@ -40,18 +47,22 @@ function ClassroomInner() {
   const [micMuted, setMicMuted] = useState(true);
   const [camOn, setCamOn] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
+  const [spotlightId, setSpotlightId] = useState<string | null>(null);
   const [confusedCount, setConfusedCount] = useState(0);
-  const [peers, setPeers] = useState<{ name: string; role: string; handRaised?: boolean }[]>([]);
-
-  const [boardMode, setBoardMode] = useState<BoardMode>('scroll');
+  const [peers, setPeers] = useState<PeerInfo[]>([]);
+  const [attendanceMap, setAttendanceMap] = useState<Record<string, AttendanceRecord>>({});
+    const [boardMode, setBoardMode] = useState<BoardMode>('scroll');
   const [blankBoard, setBlankBoard] = useState(false);
   const [penColor, setPenColor] = useState('#ef4444');
   const [slideStrokes, setSlideStrokes] = useState<Stroke[]>([]);
   const [blankStrokes, setBlankStrokes] = useState<Stroke[]>([]);
   const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
+  const lastLaserSentRef = useRef<number>(0);
+
   const [quizOpen, setQuizOpen] = useState(false);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
   const [quizRevealed, setQuizRevealed] = useState(false);
+  const [quizVotes, setQuizVotes] = useState<Record<string, number>>({});
 
   const [qaList, setQaList] = useState<QaItem[]>([]);
   const [qaInput, setQaInput] = useState('');
@@ -74,10 +85,12 @@ function ClassroomInner() {
   const pinchRef = useRef<number | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const pcsRef = useRef<Record<string, RTCPeerConnection>>({});
   const channelRef = useRef<any>(null);
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
-  useEffect(() => {
+  const joinTimeMsRef = useRef<number>(Date.now());
+    useEffect(() => {
     const raw = JSON.parse(localStorage.getItem('gce_user') || '{}');
     if (raw.full_name || raw.name) setUserName(raw.full_name || raw.name);
     if (raw.role === 'admin') setIsHost(true);
@@ -105,9 +118,7 @@ function ClassroomInner() {
         const maxAgeMs = sched ? 48 * 3600 * 1000 : 4 * 3600 * 1000;
 
         if (!data.is_live || Date.now() - anchorMs > maxAgeMs) {
-          if (data.is_live) {
-            await supabase.from('classroom_sessions').update({ is_live: false }).eq('room_code', roomCode);
-          }
+          if (data.is_live) await supabase.from('classroom_sessions').update({ is_live: false }).eq('room_code', roomCode);
           setSession({ ...data, is_live: false });
           setExpiredReason('This live link has closed or expired.');
         } else {
@@ -118,6 +129,7 @@ function ClassroomInner() {
         setSlides(list);
         setEnableCertificate(Array.isArray(rawSlides) ? true : rawSlides?.enableCertificate !== false);
         setScheduledAt(sched);
+        if (!Array.isArray(rawSlides) && rawSlides?.geoFence?.enabled) setGeoFence(rawSlides.geoFence);
         if (!Array.isArray(rawSlides) && rawSlides?.simulive) setSimuliveData(rawSlides.simulive);
         setActiveSlide(data.active_slide || 0);
         setFocusLocked(!!data.focus_locked);
@@ -129,6 +141,23 @@ function ClassroomInner() {
       });
   }, [roomCode]);
 
+  useEffect(() => {
+    if (!joined) return;
+    let lock: any = null;
+    const reqLock = async () => {
+      try {
+        if ('wakeLock' in navigator) lock = await (navigator as any).wakeLock.request('screen');
+      } catch {}
+    };
+    reqLock();
+    const onVis = () => { if (document.visibilityState === 'visible') reqLock(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      lock?.release?.().catch?.(() => {});
+    };
+  }, [joined]);
+
   const logSimuliveEvent = (ev: Record<string, any>) => {
     if (!recordingSimulive) return;
     recEventsRef.current.push({ ...ev, t: Date.now() - recStartRef.current } as SimuliveEvent);
@@ -137,7 +166,7 @@ function ClassroomInner() {
   const startSimuliveRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
+      const mr = new MediaRecorder(stream, { audioBitsPerSecond: 14000 });
       audioChunksRef.current = [];
       recEventsRef.current = [{ t: 0, type: 'slide', slide: activeSlide }];
       recStartRef.current = Date.now();
@@ -164,7 +193,7 @@ function ClassroomInner() {
     const audioDataUrl = blob.size <= 1_800_000 ? await encodeAudioBlobToDataUrl(blob) : undefined;
     const bundle: SimuliveBundle = { audioDataUrl, durationSec, events: recEventsRef.current };
     setSimuliveData(bundle);
-    const updatedSlides = { items: slides, enableCertificate, scheduledAt, simulive: bundle };
+    const updatedSlides = { items: slides, enableCertificate, scheduledAt, geoFence, simulive: bundle };
     await supabase.from('classroom_sessions').update({ slides: updatedSlides }).eq('room_code', roomCode);
     alert(audioDataUrl ? '✅ Simulive lecture saved!' : '⚠️ Audio exceeded 15-min cloud cap; slide & laser timings saved.');
   };
@@ -207,6 +236,25 @@ function ClassroomInner() {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const createPeerConnection = (remoteId: string) => {
+    if (pcsRef.current[remoteId]) return pcsRef.current[remoteId];
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => pc.addTrack(track, streamRef.current!));
+    }
+    pc.onicecandidate = (e) => {
+      if (e.candidate) channelRef.current?.send({ type: 'broadcast', event: 'rtc', payload: { to: remoteId, from: myPeerIdRef.current, candidate: e.candidate } });
+    };
+    pc.ontrack = (e) => {
+      if (remoteAudioRef.current && e.streams[0]) {
+        remoteAudioRef.current.srcObject = e.streams[0];
+        remoteAudioRef.current.play().catch(() => {});
+      }
+    };
+    pcsRef.current[remoteId] = pc;
+    return pc;
+  };
+
   const toggleMedia = async (nextCam: boolean, nextMuted: boolean) => {
     try {
       if (!nextCam && nextMuted) {
@@ -218,6 +266,12 @@ function ClassroomInner() {
         streamRef.current?.getTracks().forEach((t) => t.stop());
         streamRef.current = stream;
         if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+        Object.entries(pcsRef.current).forEach(async ([rid, pc]) => {
+          stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          channelRef.current?.send({ type: 'broadcast', event: 'rtc', payload: { to: rid, from: myPeerIdRef.current, offer } });
+        });
       }
       setCamOn(nextCam);
       setMicMuted(nextMuted);
@@ -239,35 +293,112 @@ function ClassroomInner() {
   }, [translateLang, activeSlide, slides]);
     useEffect(() => {
     if (!joined || !roomCode || session?.is_live === false) return;
-    const ch = supabase.channel(`room:${roomCode}`, { config: { presence: { key: userName || 'Guest' } } });
+    const myId = myPeerIdRef.current;
+    const ch = supabase.channel(`room:${roomCode}`, { config: { presence: { key: myId } } });
+
     ch.on('presence', { event: 'sync' }, () => {
       const state = ch.presenceState();
-      setPeers(Object.values(state).flat().map((p: any) => ({ name: p.name || 'Guest', role: p.role || 'student', handRaised: !!p.handRaised })));
+      const list: PeerInfo[] = Object.values(state).flat().map((p: any) => ({
+        id: p.id || '',
+        name: p.name || 'Guest',
+        role: p.role || 'student',
+        handRaised: !!p.handRaised,
+        geoNote: p.geoNote,
+        status: p.status || 'PRESENT',
+        joinedAt: p.joinedAt,
+      }));
+      setPeers(list);
+      setAttendanceMap((prev) => {
+        const next = { ...prev };
+        const mins = Math.max(1, Math.round((Date.now() - joinTimeMsRef.current) / 60000));
+        list.forEach((p) => {
+          next[p.name] = {
+            name: p.name,
+            role: p.role === 'teacher' ? 'Instructor' : 'Student',
+            joinedAt: prev[p.name]?.joinedAt || p.joinedAt || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            durationMin: mins,
+            geoNote: p.geoNote,
+            status: p.status || 'PRESENT',
+          };
+        });
+        return next;
+      });
     });
-    ch.on('broadcast', { event: 'sync' }, ({ payload }) => {
-      if (typeof payload.slide === 'number') { setActiveSlide(payload.slide); setSlideStrokes([]); setSelectedOpt(null); setQuizRevealed(false); }
+
+    ch.on('broadcast', { event: 'rtc' }, async ({ payload }) => {
+      if (payload.to !== myId) return;
+      const pc = createPeerConnection(payload.from);
+      if (payload.offer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(payload.offer));
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        ch.send({ type: 'broadcast', event: 'rtc', payload: { to: payload.from, from: myId, answer: ans } });
+      } else if (payload.answer) {
+        await pc.setRemoteDescription(new RTCSessionDescription(payload.answer));
+      } else if (payload.candidate) {
+        await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)).catch(() => {});
+      }
+    });
+
+    ch.on('broadcast', { event: 'sync' }, async ({ payload }) => {
+      if (typeof payload.slide === 'number') { setActiveSlide(payload.slide); setSlideStrokes([]); setSelectedOpt(null); setQuizRevealed(false); setQuizVotes({}); }
       if (typeof payload.focusLocked === 'boolean') setFocusLocked(payload.focusLocked);
       if (typeof payload.quizOpen === 'boolean') setQuizOpen(payload.quizOpen);
       if (typeof payload.quizRevealed === 'boolean') setQuizRevealed(payload.quizRevealed);
+      if (typeof payload.quizVote === 'number' && payload.voterId) setQuizVotes((v) => ({ ...v, [payload.voterId]: payload.quizVote }));
       if (typeof payload.blankBoard === 'boolean') setBlankBoard(payload.blankBoard);
       if (payload.laser !== undefined) setLaserPos(payload.laser);
       if (Array.isArray(payload.slideStrokes)) setSlideStrokes(payload.slideStrokes);
       if (Array.isArray(payload.blankStrokes)) setBlankStrokes(payload.blankStrokes);
       if (payload.confused) setConfusedCount((c) => c + 1);
       if (payload.qa) setQaList((prev) => [...prev, payload.qa]);
+      if (payload.spotlightId !== undefined) setSpotlightId(payload.spotlightId);
+      if (payload.requestOfferFrom && isHost) {
+        const pc = createPeerConnection(payload.requestOfferFrom);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ch.send({ type: 'broadcast', event: 'rtc', payload: { to: payload.requestOfferFrom, from: myId, offer } });
+      }
     }).subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
-        const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        setAttendance((prev) => prev.some((p) => p.name === userName) ? prev : [...prev, { name: userName || 'Participant', role: isHost ? 'Instructor' : 'Student', joinedAt: now, durationMin: 15 }]);
-        await ch.track({ name: userName, role: isHost ? 'teacher' : 'student', handRaised });
+        const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const geoRes = myGeoResult || { status: 'PRESENT' as const, note: 'Online Verified' };
+        await ch.track({ id: myId, name: userName, role: isHost ? 'teacher' : 'student', handRaised, geoNote: geoRes.note, status: geoRes.status, joinedAt: nowStr });
+        if (!isHost) {
+          setTimeout(() => ch.send({ type: 'broadcast', event: 'sync', payload: { requestOfferFrom: myId } }), Math.floor(Math.random() * 2200));
+        }
         if (autoRecordParam && isHost && !recordingSimulive) startSimuliveRecording();
       }
     });
+
     channelRef.current = ch;
-    return () => { streamRef.current?.getTracks().forEach((t) => t.stop()); supabase.removeChannel(ch); };
+    const hb = setInterval(() => {
+      const geoRes = myGeoResult || { status: 'PRESENT' as const, note: 'Online Verified' };
+      ch.track({ id: myId, name: userName, role: isHost ? 'teacher' : 'student', handRaised, geoNote: geoRes.note, status: geoRes.status });
+    }, 12000);
+
+    return () => {
+      clearInterval(hb);
+      Object.values(pcsRef.current).forEach((pc) => pc.close());
+      pcsRef.current = {};
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      supabase.removeChannel(ch);
+    };
   }, [joined, roomCode, session?.is_live]);
 
-  const broadcast = (payload: Record<string, any>) => channelRef.current?.send({ type: 'broadcast', event: 'sync', payload });
+  const handleJoinClick = async () => {
+    if (!userName.trim()) return;
+    if (!isHost && geoFence?.enabled) {
+      const coords: GeoPoint | null = await requestCurrentCoords(10000);
+      const evalRes = evaluateGeoAttendance({ lat: geoFence.lat, lng: geoFence.lng }, coords, geoFence.radiusM);
+      setMyGeoResult(evalRes);
+    } else {
+      setMyGeoResult({ status: 'PRESENT', note: geoFence?.enabled ? 'Instructor Podium (0m)' : 'Online Verified' });
+    }
+    joinTimeMsRef.current = Date.now();
+    setJoined(true);
+  };
+    const broadcast = (payload: Record<string, any>) => channelRef.current?.send({ type: 'broadcast', event: 'sync', payload });
 
   const changeSlide = async (next: number) => {
     if (!isHost && focusLocked) return;
@@ -276,6 +407,7 @@ function ClassroomInner() {
     setSlideStrokes([]);
     setSelectedOpt(null);
     setQuizRevealed(false);
+    setQuizVotes({});
     logSimuliveEvent({ type: 'slide', slide: clamped });
     broadcast({ slide: clamped, slideStrokes: [], quizOpen: false, quizRevealed: false });
     if (isHost) await supabase.from('classroom_sessions').update({ active_slide: clamped }).eq('room_code', roomCode);
@@ -304,8 +436,14 @@ function ClassroomInner() {
   const onBoardMove = (e: React.TouchEvent | React.MouseEvent) => {
     if (boardMode === 'scroll') return;
     const p = getRelPoint(e);
-    if (boardMode === 'laser') { setLaserPos(p); logSimuliveEvent({ type: 'laser', laser: p }); broadcast({ laser: p }); }
-    else if (boardMode === 'draw' && activeStrokes.length > 0) {
+    if (boardMode === 'laser') {
+      setLaserPos(p);
+      if (Date.now() - lastLaserSentRef.current > 150) {
+        lastLaserSentRef.current = Date.now();
+        logSimuliveEvent({ type: 'laser', laser: p });
+        broadcast({ laser: p });
+      }
+    } else if (boardMode === 'draw' && activeStrokes.length > 0) {
       const copy = [...activeStrokes];
       copy[copy.length - 1] = { ...copy[copy.length - 1], points: [...copy[copy.length - 1].points, p] };
       setActiveStrokes(copy);
@@ -342,7 +480,9 @@ function ClassroomInner() {
   const slide: ParsedSlide = slides[activeSlide] || { title: session?.title || 'Live Session', bullets: [] };
   const slideImages = slide.images?.length ? slide.images : slide.image ? [slide.image] : [];
   const teacherName = isHost ? userName || 'Lead Instructor' : 'Course Instructor';
-  const isBeforeSchedule = scheduledAt && Date.now() < new Date(scheduledAt).getTime() && !isHost;
+  const attendanceRecords = Object.values(attendanceMap);
+  const totalVotes = Object.keys(quizVotes).length;
+  const canSpeak = isHost || spotlightId === myPeerIdRef.current;
 
   if (!joined) {
     if (session && session.is_live === false && !isHost) {
@@ -361,40 +501,45 @@ function ClassroomInner() {
         <span className="text-xs font-bold text-amber-400">SALAM CLASSROOM • {roomCode}</span>
         <h1 className="text-xl font-extrabold">{session?.title || 'Joining Live Classroom...'}</h1>
         {expiredReason && <div className="p-3 rounded-xl bg-rose-950 border border-rose-500/40 text-xs text-rose-200">{expiredReason}</div>}
-        {isBeforeSchedule && (
-          <div className="p-3 rounded-xl bg-purple-950 border border-purple-500/40 text-xs text-purple-200">
-            🗓️ Scheduled Simulive starts at <b>{new Date(scheduledAt!).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</b>.
+        {geoFence?.enabled && !isHost && (
+          <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-500/40 text-xs text-amber-200">
+            📍 <b>Campus GPS Attendance Active:</b> Allow Location access when joining (must be within <b>300m</b> of instructor to be marked PRESENT).
           </div>
         )}
         <input value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="Enter Your Full Name (for Attendance & Certificate)" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-3 text-sm" />
         <label className="flex items-center gap-2 text-xs text-slate-300">
           <input type="checkbox" checked={audioOnly} onChange={(e) => setAudioOnly(e.target.checked)} />
-          📶 3G Data-Saver Audio Mode (&lt;15 KB/sec)
+          📶 3G Data-Saver Audio Mode (&lt;15 KB/sec • Supports 50 Students)
         </label>
-        <button onClick={() => userName.trim() && setJoined(true)} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm">
+        <button onClick={handleJoinClick} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm">
           {session?.is_live === false ? 'Open Host Archive & Downloads' : 'Join Live Session'}
         </button>
       </div>
     );
   }
-    return (
+
+  return (
     <div className="min-h-screen bg-slate-950 text-white p-2 pb-44 max-w-5xl mx-auto space-y-2.5">
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
       <div className="sticky top-0 z-30 space-y-2 bg-slate-950/95 backdrop-blur pb-2 pt-1">
         <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
-          <span className="text-xs font-bold text-amber-400">{roomCode} • {activeSlide + 1}/{Math.max(1, slides.length)}</span>
+          <span className="text-xs font-bold text-amber-400">{roomCode} • {activeSlide + 1}/{Math.max(1, slides.length)} • 👥 {peers.length}/50</span>
           <div className="flex flex-wrap items-center gap-1">
             <button onClick={shareInvite} className="px-2 py-1 rounded-lg bg-slate-800 text-sky-300 text-xs font-bold">📲 Invite</button>
-            <button onClick={() => toggleMedia(camOn, !micMuted)} className={`px-2 py-1 rounded-lg text-xs font-bold ${micMuted ? 'bg-slate-800' : 'bg-emerald-600'}`}>{micMuted ? '🔇' : '🎙️'}</button>
-            <button onClick={() => toggleMedia(!camOn, micMuted)} className={`px-2 py-1 rounded-lg text-xs font-bold ${camOn ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>📷</button>
+            {canSpeak && (
+              <button onClick={() => toggleMedia(camOn, !micMuted)} className={`px-2 py-1 rounded-lg text-xs font-bold ${micMuted ? 'bg-slate-800' : 'bg-emerald-600'}`}>{micMuted ? '🔇' : '🎙️'}</button>
+            )}
+            {isHost && (
+              <button onClick={() => toggleMedia(!camOn, micMuted)} className={`px-2 py-1 rounded-lg text-xs font-bold ${camOn ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>📷</button>
+            )}
             <button onClick={() => setHandRaised(!handRaised)} className={`px-2 py-1 rounded-lg text-xs font-bold ${handRaised ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>✋</button>
             {isHost && (
               <button onClick={() => { const fl = !focusLocked; setFocusLocked(fl); broadcast({ focusLocked: fl }); }} className={`px-2 py-1 rounded-lg text-xs font-bold ${focusLocked ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>
                 {focusLocked ? '🔒' : '🔓'}
               </button>
             )}
-            {isHost && session?.is_live !== false && (
-              <button onClick={endClassSession} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600">End Class</button>
-            )}
+            {isHost && session?.is_live !== false && <button onClick={endClassSession} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600">End Class</button>}
           </div>
         </div>
 
@@ -427,6 +572,12 @@ function ClassroomInner() {
         </div>
       </div>
 
+      {myGeoResult && geoFence?.enabled && !isHost && (
+        <div className={`px-3 py-2 rounded-xl text-xs font-bold border ${myGeoResult.status === 'PRESENT' ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300' : 'bg-rose-950/70 border-rose-500/40 text-rose-300'}`}>
+          📍 Campus GPS Status: {myGeoResult.status} — {myGeoResult.note}
+        </div>
+      )}
+
       {isHost && session?.is_live !== false && (
         <div className="flex items-center justify-between bg-purple-950/60 border border-purple-500/40 px-3 py-2 rounded-xl text-xs">
           <span className="font-bold text-purple-200">🎬 Simulive Studio {confusedCount > 0 ? `• 😕 ${confusedCount} need clarity` : ''}</span>
@@ -438,29 +589,41 @@ function ClassroomInner() {
         </div>
       )}
 
-      {simuliveData && !isBeforeSchedule && (
+      {simuliveData && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-950/70 border border-sky-500/40 px-3 py-2 rounded-xl text-xs">
           <span className="font-bold text-sky-200">▶️ Recorded Simulive ({simuliveData.durationSec}s)</span>
           <div className="flex gap-1.5">
-            <button onClick={startSimulivePlayback} disabled={playingSimulive} className="px-3 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold">
-              {playingSimulive ? 'Playing...' : '▶️ Play Class'}
-            </button>
+            <button onClick={startSimulivePlayback} disabled={playingSimulive} className="px-3 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold">{playingSimulive ? 'Playing...' : '▶️ Play Class'}</button>
             <button onClick={downloadOfflineReplayHtml} className="px-3 py-1 rounded-lg bg-slate-800 text-amber-300 font-bold">📥 Save Offline (.html)</button>
           </div>
         </div>
       )}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <div className="relative bg-slate-900 border border-slate-800 rounded-xl overflow-hidden h-24 flex items-center justify-center">
+
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 space-y-2">
+        <div className="relative bg-slate-950 border border-slate-800 rounded-lg overflow-hidden h-20 flex items-center justify-center">
           <video ref={localVideoRef} autoPlay muted playsInline className={`w-full h-full object-cover ${camOn ? '' : 'hidden'}`} />
-          {!camOn && <span className="text-xs text-slate-400 font-bold">{isHost ? '👨‍🏫' : '🎓'} {userName}</span>}
-          <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-amber-300">{isHost ? '👨‍🏫 TEACHER' : '🎓 YOU'} {micMuted ? '🔇' : '🎙️'}</span>
+          {!camOn && <span className="text-xs text-slate-300 font-bold">{isHost ? '👨‍🏫' : '🎓'} {userName} ({myGeoResult?.note || 'Connected'})</span>}
+          <span className="absolute bottom-1 left-1.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-amber-300">{isHost ? '👨‍🏫 INSTRUCTOR' : '🎓 STUDENT'} {micMuted ? '🔇' : '🎙️'}</span>
         </div>
-        {peers.filter((p) => p.name !== userName).map((p, idx) => (
-          <div key={idx} className="relative bg-slate-900 border border-slate-800 rounded-xl h-24 flex items-center justify-center">
-            <span className="text-xs font-bold text-slate-200">{p.role === 'teacher' ? '👨‍🏫' : '🎓'} {p.name}</span>
-            {p.handRaised && <span className="absolute top-1.5 right-1.5 text-sm animate-bounce">✋</span>}
+        {peers.filter((p) => p.id !== myPeerIdRef.current).length > 0 && (
+          <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+            {peers.filter((p) => p.id !== myPeerIdRef.current).map((p) => (
+              <div key={p.id} className="flex items-center gap-1 bg-slate-950 border border-slate-800 px-2 py-1 rounded-lg text-[11px]">
+                <span className={p.status === 'ABSENT' ? 'text-rose-400' : 'text-emerald-300'}>●</span>
+                <span className="font-semibold text-white">{p.name}</span>
+                {p.handRaised && <span>✋</span>}
+                {isHost && p.role !== 'teacher' && (
+                  <button
+                    onClick={() => { const nextSpot = spotlightId === p.id ? null : p.id; setSpotlightId(nextSpot); broadcast({ spotlightId: nextSpot }); }}
+                    className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${spotlightId === p.id ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-sky-300'}`}
+                  >
+                    {spotlightId === p.id ? '🎙️ Live' : 'Call'}
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
 
       {session?.is_live === false && (
@@ -468,8 +631,10 @@ function ClassroomInner() {
           <p className="text-xs font-bold text-emerald-300">✅ Session Ended — Official Records &amp; Link Control</p>
           <div className="flex flex-wrap gap-2">
             <button onClick={() => downloadStudyPackDoc({ title: session.title, roomCode, teacherName, slides })} className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">📘 Study Pack (.doc)</button>
-            <button onClick={() => downloadAttendanceRegisterDoc({ title: session.title, roomCode, teacherName, records: attendance })} className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">📋 Attendance (.doc)</button>
-            {enableCertificate && <button onClick={() => downloadCertificateDoc({ studentName: userName, title: session.title, roomCode, teacherName })} className="px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">🎓 Certificate (.png)</button>}
+            <button onClick={() => downloadAttendanceRegisterDoc({ title: session.title, roomCode, teacherName, records: attendanceRecords, geoRequired: !!geoFence?.enabled })} className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">📋 Attendance ({attendanceRecords.length}) (.doc)</button>
+            {enableCertificate && (myGeoResult?.status !== 'ABSENT' || isHost) && (
+              <button onClick={() => downloadCertificateDoc({ studentName: userName, title: session.title, roomCode, teacherName })} className="px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">🎓 Certificate (.png)</button>
+            )}
             <button onClick={downloadOfflineReplayHtml} className="px-3 py-2 rounded-xl bg-sky-500 text-slate-950 text-xs font-bold">📥 Offline Replay (.html)</button>
             {isHost && <button onClick={permanentlyWipeLink} className="px-3 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold">🗑️ Permanently Wipe Link</button>}
           </div>
@@ -534,7 +699,8 @@ function ClassroomInner() {
             )}
           </div>
         )}
-                {boardMode === 'laser' && (
+
+        {boardMode === 'laser' && (
           <div className="h-16 flex items-center justify-center text-[11px] text-rose-300/75 font-medium border-t border-dashed border-rose-500/30 mt-2">
             👆 Thumb rest zone — laser floats above your fingertip
           </div>
@@ -552,16 +718,23 @@ function ClassroomInner() {
       {quizOpen && slide.quiz && (
         <div className="bg-purple-950/60 border border-purple-500/40 rounded-2xl p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-purple-300">🎯 Live Slide Check</span>
+            <span className="text-xs font-bold text-purple-300">🎯 Live Slide Check ({totalVotes} voted)</span>
             <button onClick={() => setQuizOpen(false)} className="text-xs text-slate-300 underline">Close ✕</button>
           </div>
           <p className="text-sm font-bold">{slide.quiz.question}</p>
           <div className="space-y-1.5">
             {slide.quiz.options.map((opt, idx) => {
               const isCorrect = quizRevealed && idx === slide.quiz!.correctIndex;
+              const optCount = Object.values(quizVotes).filter((v) => v === idx).length;
+              const pct = totalVotes > 0 ? Math.round((optCount / totalVotes) * 100) : 0;
               return (
-                <button key={idx} onClick={() => setSelectedOpt(idx)} className={`w-full text-left px-3 py-2 rounded-xl text-xs border ${isCorrect ? 'bg-emerald-600 border-emerald-300 font-bold' : selectedOpt === idx ? 'bg-purple-700 border-purple-300' : 'bg-slate-900 border-slate-700'}`}>
-                  {String.fromCharCode(65 + idx)}. {opt}
+                <button
+                  key={idx}
+                  onClick={() => { setSelectedOpt(idx); setQuizVotes((v) => ({ ...v, [myPeerIdRef.current]: idx })); broadcast({ quizVote: idx, voterId: myPeerIdRef.current }); }}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs border ${isCorrect ? 'bg-emerald-600 border-emerald-300 font-bold' : selectedOpt === idx ? 'bg-purple-700 border-purple-300' : 'bg-slate-900 border-slate-700'}`}
+                >
+                  <span>{String.fromCharCode(65 + idx)}. {opt}</span>
+                  {(isHost || quizRevealed) && totalVotes > 0 && <span className="font-extrabold text-amber-300">{pct}%</span>}
                 </button>
               );
             })}
