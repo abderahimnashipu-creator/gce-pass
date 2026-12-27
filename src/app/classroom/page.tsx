@@ -188,7 +188,7 @@ function ClassroomInner() {
     const pt = 'touches' in e ? e.touches[0] : e;
     const x = Math.max(0, Math.min(1, (pt.clientX - rect.left) / rect.width));
     const rawY = (pt.clientY - rect.top) / rect.height;
-    const y = boardMode === 'laser' && 'touches' in e ? Math.max(0, rawY - 0.08) : Math.max(0, Math.min(1, rawY));
+    const y = boardMode === 'laser' && 'touches' in e ? Math.max(0, Math.min(1, rawY - 0.14)) : Math.max(0, Math.min(1, rawY));
     return { x, y };
   };
 
@@ -424,6 +424,12 @@ function ClassroomInner() {
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {boardMode === 'laser' && (
+          <div className="h-16 flex items-center justify-center text-[11px] text-rose-300/75 font-medium border-t border-dashed border-rose-500/30 mt-2">
+            👆 Thumb rest zone — laser floats above your fingertip
           </div>
         )}
 
