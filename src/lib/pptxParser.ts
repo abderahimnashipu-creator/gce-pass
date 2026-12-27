@@ -235,3 +235,45 @@ export async function parsePdfAsExactSlides(file: File, onProgress?: (done: numb
   }
   return slides;
 }
+export async function parseSpreadsheetFile(file: File): Promise<ParsedSlide[]> {
+  const cleanName = file.name.replace(/\.(xlsx|csv)$/i, '');
+  if (file.name.toLowerCase().endsWith('.csv')) {
+    const text = await file.text();
+    const rows = text.split(/\r?\n/).map((r) => r.split(',').map((c) => c.trim()).filter(Boolean).join(' | ')).filter(Boolean);
+    const slides: ParsedSlide[] = [];
+    for (let i = 0; i < rows.length; i += 10) {
+      slides.push({ title: `${cleanName} (Rows ${i + 1}–${Math.min(rows.length, i + 10)})`, bullets: rows.slice(i, i + 10) });
+    }
+    return slides.length ? slides : [{ title: cleanName, bullets: ['Empty CSV file'] }];
+  }
+
+  const files = await unzipNative(await file.arrayBuffer());
+  const decoder = new TextDecoder();
+  const parser = new DOMParser();
+  const shared: string[] = [];
+  if (files['xl/sharedStrings.xml']) {
+    const ssDoc = parser.parseFromString(decoder.decode(files['xl/sharedStrings.xml']), 'application/xml');
+    Array.from(ssDoc.getElementsByTagName('si')).forEach((si) => {
+      shared.push(Array.from(si.getElementsByTagName('t')).map((t) => t.textContent || '').join(''));
+    });
+  }
+
+  const sheetKey = Object.keys(files).find((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k));
+  if (!sheetKey) throw new Error('No worksheet found in Excel file.');
+  const shDoc = parser.parseFromString(decoder.decode(files[sheetKey]), 'application/xml');
+  const rows: string[] = [];
+  Array.from(shDoc.getElementsByTagName('row')).forEach((row) => {
+    const vals = Array.from(row.getElementsByTagName('c')).map((c) => {
+      const t = c.getAttribute('t');
+      const v = c.getElementsByTagName('v')[0]?.textContent || '';
+      return t === 's' ? shared[Number(v)] || '' : v;
+    }).filter(Boolean);
+    if (vals.length) rows.push(vals.join(' | '));
+  });
+
+  const slides: ParsedSlide[] = [];
+  for (let i = 0; i < rows.length; i += 10) {
+    slides.push({ title: `${cleanName} (Rows ${i + 1}–${Math.min(rows.length, i + 10)})`, bullets: rows.slice(i, i + 10) });
+  }
+  return slides.length ? slides : [{ title: cleanName, bullets: ['Empty Excel sheet'] }];
+}
