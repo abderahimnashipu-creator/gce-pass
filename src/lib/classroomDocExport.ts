@@ -5,6 +5,9 @@ export interface AttendanceRecord {
   role: string;
   joinedAt: string;
   durationMin: number;
+  distanceM?: number;
+  geoNote?: string;
+  status?: 'PRESENT' | 'ABSENT';
 }
 
 const esc = (s: string) =>
@@ -144,19 +147,24 @@ export function downloadAttendanceRegisterDoc(opts: {
   roomCode: string;
   teacherName: string;
   records: AttendanceRecord[];
+  geoRequired?: boolean;
 }) {
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const presentCount = opts.records.filter((r) => (r.status || 'PRESENT') === 'PRESENT').length;
   const rows = opts.records
-    .map(
-      (r, idx) =>
-        `<p><b>${idx + 1}. ${esc(r.name)}</b> &mdash; Role: ${esc(r.role)} | Joined: ${esc(r.joinedAt)} | Duration: ${Math.max(1, r.durationMin)} min | Status: <b>PRESENT</b></p>`
-    )
+    .map((r, idx) => {
+      const st = r.status || 'PRESENT';
+      const geoTag = r.geoNote ? ` | Location: ${esc(r.geoNote)}` : '';
+      return (
+        `<p><b>${idx + 1}. ${esc(r.name)}</b> &mdash; Role: ${esc(r.role)} | Joined: ${esc(r.joinedAt)} | Duration: ${Math.max(1, r.durationMin)} min${geoTag} | Status: <b>${st}</b></p>`
+      );
+    })
     .join('');
 
   const html =
-    `<p><b>OFFICIAL CLASS ATTENDANCE REGISTER</b><br/>` +
+    `<p><b>OFFICIAL CLASS ATTENDANCE REGISTER${opts.geoRequired ? ' (GPS CAMPUS VERIFIED &le;300m)' : ''}</b><br/>` +
     `Session: ${esc(opts.title)} &bull; Room: ${esc(opts.roomCode)} &bull; Date: ${esc(dateStr)}<br/>` +
-    `Lead Instructor: <b>${esc(opts.teacherName)}</b> &bull; Total Verified Participants: <b>${opts.records.length}</b></p><hr/><p>&nbsp;</p>` +
+    `Lead Instructor: <b>${esc(opts.teacherName)}</b> &bull; Present: <b>${presentCount}</b> / Total Joined: <b>${opts.records.length}</b></p><hr/><p>&nbsp;</p>` +
     `${rows || '<p>No participant records logged.</p>'}<p>&nbsp;</p><hr/>` +
     `<p><b>Instructor Signature:</b> ___________________________ &nbsp;&nbsp;&nbsp; <b>Date:</b> ${esc(dateStr)}</p>`;
 
