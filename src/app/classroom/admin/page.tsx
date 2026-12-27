@@ -12,6 +12,7 @@ import {
   parseSpreadsheetFile,
 } from '@/lib/pptxParser';
 import { buildInviteShareText } from '@/lib/simuliveEngine';
+import { requestCurrentCoords } from '@/lib/geoAttendance';
 
 const DRAFT_KEY = 'salam_classroom_admin_draft_v2';
 const makeRoomCode = () => 'SALAM-' + Math.floor(1000 + Math.random() * 9000);
@@ -30,6 +31,7 @@ export default function ClassroomAdminPage() {
   const [subjectMode, setSubjectMode] = useState<'academic' | 'language'>('academic');
   const [targetLang, setTargetLang] = useState('French');
   const [enableCertificate, setEnableCertificate] = useState(true);
+  const [requireGeoAttendance, setRequireGeoAttendance] = useState(false);
   const [scheduledAt, setScheduledAt] = useState('');
   const [copiedInvite, setCopiedInvite] = useState(false);
 
@@ -53,6 +55,7 @@ export default function ClassroomAdminPage() {
         if (d.subjectMode) setSubjectMode(d.subjectMode);
         if (d.targetLang) setTargetLang(d.targetLang);
         if (typeof d.enableCertificate === 'boolean') setEnableCertificate(d.enableCertificate);
+        if (typeof d.requireGeoAttendance === 'boolean') setRequireGeoAttendance(d.requireGeoAttendance);
         if (d.scheduledAt) setScheduledAt(d.scheduledAt);
         if (d.uploadedFileName) setUploadedFileName(d.uploadedFileName);
         if (Array.isArray(d.slides)) setSlides(d.slides);
@@ -65,10 +68,20 @@ export default function ClassroomAdminPage() {
     try {
       localStorage.setItem(
         DRAFT_KEY,
-        JSON.stringify({ roomCode, title, subjectMode, targetLang, enableCertificate, scheduledAt, uploadedFileName, slides })
+        JSON.stringify({
+          roomCode,
+          title,
+          subjectMode,
+          targetLang,
+          enableCertificate,
+          requireGeoAttendance,
+          scheduledAt,
+          uploadedFileName,
+          slides,
+        })
       );
     } catch {}
-  }, [roomCode, title, subjectMode, targetLang, enableCertificate, scheduledAt, uploadedFileName, slides]);
+  }, [roomCode, title, subjectMode, targetLang, enableCertificate, requireGeoAttendance, scheduledAt, uploadedFileName, slides]);
     const loadSessions = async () => {
     setRefreshing(true);
     try {
@@ -165,12 +178,22 @@ export default function ClassroomAdminPage() {
     setLaunching(true);
     setErrorMsg('');
     try {
+      let teacherGeo = null;
+      if (requireGeoAttendance) {
+        teacherGeo = await requestCurrentCoords(10000);
+        if (!teacherGeo) {
+          setLaunching(false);
+          return setErrorMsg('GPS permission denied or unavailable. Turn on Location or uncheck Campus GPS Attendance.');
+        }
+      }
+
       const rawUser = JSON.parse(localStorage.getItem('gce_user') || '{}');
       const hostPhone = String(rawUser.phone || '237676814422').replace(/\D/g, '').slice(-9);
       const payloadSlides = {
         items: slides.length ? slides.slice(0, 40) : [{ title: cleanTitle, bullets: ['Welcome to the live interactive session.'] }],
         enableCertificate,
         scheduledAt: scheduledAt || null,
+        geoFence: requireGeoAttendance && teacherGeo ? { enabled: true, lat: teacherGeo.lat, lng: teacherGeo.lng, radiusM: 300 } : null,
       };
       const safeSlides = JSON.parse(JSON.stringify(payloadSlides).replace(/\\u0000/g, '').replace(/[\uD800-\uDFFF]/g, ''));
       const { error } = await supabase.from('classroom_sessions').upsert(
@@ -201,16 +224,14 @@ export default function ClassroomAdminPage() {
     <div className="min-h-screen bg-slate-950 text-white p-4 pb-44 max-w-2xl mx-auto">
       <div className="flex items-center justify-between mb-4">
         <button onClick={() => router.push('/dashboard')} className="text-xs text-slate-400 underline">← Dashboard</button>
-        <span className="text-xs font-bold text-amber-400">SALAM CLASSROOM STUDIO</span>
+        <span className="text-xs font-bold text-amber-400">SALAM CLASSROOM STUDIO (UP TO 50 STUDENTS)</span>
       </div>
 
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold text-amber-300">🔑 Private Invite Code: {roomCode}</span>
-            <button type="button" onClick={() => setRoomCode(makeRoomCode())} className="text-[11px] text-sky-300 underline">
-              🔄 New Code
-            </button>
+            <button type="button" onClick={() => setRoomCode(makeRoomCode())} className="text-[11px] text-sky-300 underline">🔄 New Code</button>
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={copyInviteLink} className="flex-1 py-1.5 rounded-lg bg-slate-800 text-xs font-bold text-white">
@@ -316,13 +337,18 @@ export default function ClassroomAdminPage() {
             onChange={(e) => setScheduledAt(e.target.value)}
             className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
           />
-          <p className="text-[11px] text-slate-400">Leave blank for instant live class, OR pick a future date/time and record a dry-run lecture that auto-plays for students.</p>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-slate-200 pt-1">
-          <input type="checkbox" checked={enableCertificate} onChange={(e) => setEnableCertificate(e.target.checked)} className="rounded" />
-          🎓 Issue Institutional Attendance Certificate (.png) at End
-        </label>
+        <div className="space-y-2 pt-1">
+          <label className="flex items-center gap-2 text-xs text-slate-200">
+            <input type="checkbox" checked={enableCertificate} onChange={(e) => setEnableCertificate(e.target.checked)} className="rounded" />
+            🎓 Issue Institutional Attendance Certificate (.png) at End
+          </label>
+          <label className="flex items-center gap-2 text-xs text-amber-200">
+            <input type="checkbox" checked={requireGeoAttendance} onChange={(e) => setRequireGeoAttendance(e.target.checked)} className="rounded" />
+            📍 Require Campus GPS Attendance (Students &gt;300m away marked ABSENT)
+          </label>
+        </div>
 
         {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
 
