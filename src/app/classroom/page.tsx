@@ -11,20 +11,28 @@ import {
   downloadStudyPackDoc,
 } from '@/lib/classroomDocExport';
 import { SlideLang, translateSlideContent } from '@/lib/classroomTranslate';
+import { buildInviteShareText, encodeAudioBlobToDataUrl, SimuliveBundle, SimuliveEvent } from '@/lib/simuliveEngine';
 
 type BoardMode = 'scroll' | 'laser' | 'draw';
 type Stroke = { points: { x: number; y: number }[]; color: string };
+type QaItem = { id: string; author: string; text: string; answered?: boolean };
 
 function ClassroomInner() {
   const router = useRouter();
   const params = useSearchParams();
   const roomCode = (params.get('code') || '').toUpperCase();
   const isHostParam = params.get('host') === '1';
+  const autoRecordParam = params.get('record') === '1';
 
   const [session, setSession] = useState<any>(null);
   const [slides, setSlides] = useState<ParsedSlide[]>([]);
   const [enableCertificate, setEnableCertificate] = useState(true);
+  const [scheduledAt, setScheduledAt] = useState<string | null>(null);
+  const [simuliveData, setSimuliveData] = useState<SimuliveBundle | null>(null);
+  const [expiredReason, setExpiredReason] = useState('');
+
   const [activeSlide, setActiveSlide] = useState(0);
+  const [focusLocked, setFocusLocked] = useState(false);
   const [joined, setJoined] = useState(false);
   const [userName, setUserName] = useState('');
   const [isHost, setIsHost] = useState(isHostParam);
@@ -32,6 +40,7 @@ function ClassroomInner() {
   const [micMuted, setMicMuted] = useState(true);
   const [camOn, setCamOn] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
+  const [confusedCount, setConfusedCount] = useState(0);
   const [peers, setPeers] = useState<{ name: string; role: string; handRaised?: boolean }[]>([]);
 
   const [boardMode, setBoardMode] = useState<BoardMode>('scroll');
@@ -43,6 +52,16 @@ function ClassroomInner() {
   const [quizOpen, setQuizOpen] = useState(false);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
   const [quizRevealed, setQuizRevealed] = useState(false);
+
+  const [qaList, setQaList] = useState<QaItem[]>([]);
+  const [qaInput, setQaInput] = useState('');
+  const [recordingSimulive, setRecordingSimulive] = useState(false);
+  const [playingSimulive, setPlayingSimulive] = useState(false);
+  const recStartRef = useRef<number>(0);
+  const recEventsRef = useRef<SimuliveEvent[]>([]);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const replayAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [translateLang, setTranslateLang] = useState<SlideLang>('off');
   const [translatedSlide, setTranslatedSlide] = useState<{ title: string; bullets: string[] } | null>(null);
@@ -69,24 +88,121 @@ function ClassroomInner() {
       .select('*')
       .eq('room_code', roomCode)
       .single()
-      .then(({ data }) => {
-        if (!data) return;
-        setSession(data);
+      .then(async ({ data }) => {
+        if (!data) return setExpiredReason('Room not found or already cleaned.');
+        const host9 = String(data.host_phone || '').replace(/\D/g, '').slice(-9);
+        const my9 = String(raw.phone || '').replace(/\D/g, '').slice(-9);
+        const amHost = raw.role === 'admin' || isHostParam || (!!host9 && host9 === my9);
+        if (amHost) setIsHost(true);
+
         const rawSlides = data.slides;
+        const sched = Array.isArray(rawSlides) ? null : rawSlides?.scheduledAt || null;
+        const createdMs = new Date(data.created_at).getTime();
+        const anchorMs = sched ? Math.max(createdMs, new Date(sched).getTime()) : createdMs;
+        const maxAgeMs = sched ? 48 * 3600 * 1000 : 4 * 3600 * 1000;
+
+        if (Date.now() - anchorMs > maxAgeMs) {
+          if (data.is_live) {
+            await supabase.from('classroom_sessions').update({ is_live: false }).eq('room_code', roomCode);
+          }
+          setSession({ ...data, is_live: false });
+          setExpiredReason('This live link has automatically expired to protect bandwidth.');
+        } else {
+          setSession(data);
+        }
+
         const list = Array.isArray(rawSlides) ? rawSlides : rawSlides?.items || [];
         setSlides(list);
         setEnableCertificate(Array.isArray(rawSlides) ? true : rawSlides?.enableCertificate !== false);
+        setScheduledAt(sched);
+        if (!Array.isArray(rawSlides) && rawSlides?.simulive) setSimuliveData(rawSlides.simulive);
         setActiveSlide(data.active_slide || 0);
+        setFocusLocked(!!data.focus_locked);
         if (data.subject_mode === 'language') {
           const tl = String(data.target_lang || '').toLowerCase();
           if (tl.includes('arab')) setTranslateLang('ar');
           else if (tl.includes('french')) setTranslateLang('fr');
         }
-        const host9 = String(data.host_phone || '').replace(/\D/g, '').slice(-9);
-        const my9 = String(raw.phone || '').replace(/\D/g, '').slice(-9);
-        if (raw.role === 'admin' || (host9 && host9 === my9)) setIsHost(true);
       });
   }, [roomCode]);
+
+  const logSimuliveEvent = (ev: Omit<SimuliveEvent, 't'>) => {
+    if (!recordingSimulive) return;
+    recEventsRef.current.push({ ...ev, t: Date.now() - recStartRef.current } as SimuliveEvent);
+  };
+
+  const startSimuliveRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
+      audioChunksRef.current = [];
+      recEventsRef.current = [{ t: 0, type: 'slide', slide: activeSlide }];
+      recStartRef.current = Date.now();
+      mr.ondataavailable = (e) => { if (e.data.size > 0) audioChunksRef.current.push(e.data); };
+      mr.start(1000);
+      mediaRecRef.current = mr;
+      setRecordingSimulive(true);
+    } catch {
+      alert('Allow microphone access to record a Simulive lecture.');
+    }
+  };
+
+  const stopAndSaveSimulive = async () => {
+    const mr = mediaRecRef.current;
+    if (!mr) return;
+    setRecordingSimulive(false);
+    await new Promise<void>((resolve) => {
+      mr.onstop = () => resolve();
+      mr.stop();
+      mr.stream.getTracks().forEach((t) => t.stop());
+    });
+    const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+    const durationSec = Math.max(1, Math.round((Date.now() - recStartRef.current) / 1000));
+    const audioDataUrl = blob.size <= 1_800_000 ? await encodeAudioBlobToDataUrl(blob) : undefined;
+    const bundle: SimuliveBundle = { audioDataUrl, durationSec, events: recEventsRef.current };
+    setSimuliveData(bundle);
+    const updatedSlides = { items: slides, enableCertificate, scheduledAt, simulive: bundle };
+    await supabase.from('classroom_sessions').update({ slides: updatedSlides }).eq('room_code', roomCode);
+    alert(audioDataUrl ? '✅ Simulive lecture saved! Students can replay it automatically.' : '⚠️ Audio exceeded 15-min cloud cap; slide & laser timings saved.');
+  };
+    const startSimulivePlayback = () => {
+    if (!simuliveData || playingSimulive) return;
+    setPlayingSimulive(true);
+    if (simuliveData.audioDataUrl) {
+      const audio = new Audio(simuliveData.audioDataUrl);
+      replayAudioRef.current = audio;
+      audio.play().catch(() => {});
+      audio.onended = () => setPlayingSimulive(false);
+    }
+    simuliveData.events.forEach((ev) => {
+      setTimeout(() => {
+        if (ev.type === 'slide') setActiveSlide(ev.slide);
+        else if (ev.type === 'laser') setLaserPos(ev.laser);
+        else if (ev.type === 'strokes') (ev.blank ? setBlankStrokes(ev.strokes) : setSlideStrokes(ev.strokes));
+        else if (ev.type === 'blank') setBlankBoard(ev.blankBoard);
+        else if (ev.type === 'quiz') { setQuizOpen(ev.quizOpen); if (typeof ev.quizRevealed === 'boolean') setQuizRevealed(ev.quizRevealed); }
+      }, ev.t);
+    });
+  };
+
+  const downloadOfflineReplayHtml = () => {
+    const payload = JSON.stringify({ title: session?.title || 'Lecture', slides, simulive: simuliveData });
+    const html =
+      `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<title>${session?.title || 'Salam Replay'}</title><style>body{background:#090d16;color:#fff;font-family:sans-serif;padding:16px;max-width:720px;margin:auto}img{max-width:100%;border-radius:12px}button{padding:10px 16px;border-radius:10px;border:0;background:#10b981;font-weight:bold;margin:4px}</style></head><body>` +
+      `<h2>🎓 ${session?.title || 'Recorded Lecture'}</h2><p>Offline Self-Contained Replay (Zero Data Needed)</p>` +
+      `<div id="player"></div><script>const D=${payload};let i=0;const el=document.getElementById('player');` +
+      `function show(n){i=Math.max(0,Math.min(D.slides.length-1,n));const s=D.slides[i];el.innerHTML='<h3>Slide '+(i+1)+'/'+D.slides.length+': '+s.title+'</h3>'+(s.image?'<img src="'+s.image+'"/>':'')+'<ul>'+(s.bullets||[]).map(b=>'<li>'+b+'</li>').join('')+'</ul><button onclick="show(i-1)">Prev</button><button onclick="show(i+1)">Next</button>';}` +
+      `if(D.simulive&&D.simulive.audioDataUrl){const a=document.createElement('audio');a.controls=true;a.src=D.simulive.audioDataUrl;document.body.insertBefore(a,el);}` +
+      `show(0);</script></body></html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${roomCode}_Offline_Replay.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
 
   const toggleMedia = async (nextCam: boolean, nextMuted: boolean) => {
     try {
@@ -114,75 +230,58 @@ function ClassroomInner() {
     let cancelled = false;
     setTranslating(true);
     translateSlideContent(current.title, current.bullets || [], translateLang).then((res) => {
-      if (!cancelled) {
-        setTranslatedSlide(res);
-        setTranslating(false);
-      }
+      if (!cancelled) { setTranslatedSlide(res); setTranslating(false); }
     });
     return () => { cancelled = true; };
   }, [translateLang, activeSlide, slides]);
     useEffect(() => {
-    if (!joined || !roomCode) return;
+    if (!joined || !roomCode || session?.is_live === false) return;
     const ch = supabase.channel(`room:${roomCode}`, { config: { presence: { key: userName || 'Guest' } } });
     ch.on('presence', { event: 'sync' }, () => {
       const state = ch.presenceState();
-      const list = Object.values(state).flat().map((p: any) => ({
-        name: p.name || 'Guest',
-        role: p.role || 'student',
-        handRaised: !!p.handRaised,
-      }));
-      setPeers(list);
+      setPeers(Object.values(state).flat().map((p: any) => ({ name: p.name || 'Guest', role: p.role || 'student', handRaised: !!p.handRaised })));
     });
     ch.on('broadcast', { event: 'sync' }, ({ payload }) => {
-      if (typeof payload.slide === 'number') {
-        setActiveSlide(payload.slide);
-        setSlideStrokes([]);
-        setSelectedOpt(null);
-        setQuizRevealed(false);
-      }
+      if (typeof payload.slide === 'number') { setActiveSlide(payload.slide); setSlideStrokes([]); setSelectedOpt(null); setQuizRevealed(false); }
+      if (typeof payload.focusLocked === 'boolean') setFocusLocked(payload.focusLocked);
       if (typeof payload.quizOpen === 'boolean') setQuizOpen(payload.quizOpen);
       if (typeof payload.quizRevealed === 'boolean') setQuizRevealed(payload.quizRevealed);
       if (typeof payload.blankBoard === 'boolean') setBlankBoard(payload.blankBoard);
       if (payload.laser !== undefined) setLaserPos(payload.laser);
       if (Array.isArray(payload.slideStrokes)) setSlideStrokes(payload.slideStrokes);
       if (Array.isArray(payload.blankStrokes)) setBlankStrokes(payload.blankStrokes);
+      if (payload.confused) setConfusedCount((c) => c + 1);
+      if (payload.qa) setQaList((prev) => [...prev, payload.qa]);
     }).subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        setAttendance((prev) =>
-          prev.some((p) => p.name === userName)
-            ? prev
-            : [...prev, { name: userName || 'Participant', role: isHost ? 'Instructor' : 'Student', joinedAt: now, durationMin: 15 }]
-        );
+        setAttendance((prev) => prev.some((p) => p.name === userName) ? prev : [...prev, { name: userName || 'Participant', role: isHost ? 'Instructor' : 'Student', joinedAt: now, durationMin: 15 }]);
         await ch.track({ name: userName, role: isHost ? 'teacher' : 'student', handRaised });
+        if (autoRecordParam && isHost && !recordingSimulive) startSimuliveRecording();
       }
     });
     channelRef.current = ch;
-    return () => {
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      supabase.removeChannel(ch);
-    };
-  }, [joined, roomCode]);
+    return () => { streamRef.current?.getTracks().forEach((t) => t.stop()); supabase.removeChannel(ch); };
+  }, [joined, roomCode, session?.is_live]);
 
-  const broadcast = (payload: Record<string, any>) => {
-    channelRef.current?.send({ type: 'broadcast', event: 'sync', payload });
-  };
+  const broadcast = (payload: Record<string, any>) => channelRef.current?.send({ type: 'broadcast', event: 'sync', payload });
 
   const changeSlide = async (next: number) => {
+    if (!isHost && focusLocked) return;
     const clamped = Math.max(0, Math.min(slides.length - 1, next));
     setActiveSlide(clamped);
     setSlideStrokes([]);
     setSelectedOpt(null);
     setQuizRevealed(false);
+    logSimuliveEvent({ type: 'slide', slide: clamped });
     broadcast({ slide: clamped, slideStrokes: [], quizOpen: false, quizRevealed: false });
-    if (isHost) {
-      await supabase.from('classroom_sessions').update({ active_slide: clamped }).eq('room_code', roomCode);
-    }
+    if (isHost) await supabase.from('classroom_sessions').update({ active_slide: clamped }).eq('room_code', roomCode);
   };
 
   const activeStrokes = blankBoard ? blankStrokes : slideStrokes;
   const setActiveStrokes = (next: Stroke[]) => (blankBoard ? setBlankStrokes(next) : setSlideStrokes(next));
-    const getRelPoint = (e: React.TouchEvent | React.MouseEvent) => {
+
+  const getRelPoint = (e: React.TouchEvent | React.MouseEvent) => {
     const rect = boardRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0.5, y: 0.5 };
     const pt = 'touches' in e ? e.touches[0] : e;
@@ -195,21 +294,15 @@ function ClassroomInner() {
   const onBoardStart = (e: React.TouchEvent | React.MouseEvent) => {
     if (boardMode === 'scroll') return;
     const p = getRelPoint(e);
-    if (boardMode === 'laser') {
-      setLaserPos(p);
-      broadcast({ laser: p });
-    } else if (boardMode === 'draw') {
-      setActiveStrokes([...activeStrokes, { points: [p], color: penColor }]);
-    }
+    if (boardMode === 'laser') { setLaserPos(p); logSimuliveEvent({ type: 'laser', laser: p }); broadcast({ laser: p }); }
+    else if (boardMode === 'draw') setActiveStrokes([...activeStrokes, { points: [p], color: penColor }]);
   };
 
   const onBoardMove = (e: React.TouchEvent | React.MouseEvent) => {
     if (boardMode === 'scroll') return;
     const p = getRelPoint(e);
-    if (boardMode === 'laser') {
-      setLaserPos(p);
-      broadcast({ laser: p });
-    } else if (boardMode === 'draw' && activeStrokes.length > 0) {
+    if (boardMode === 'laser') { setLaserPos(p); logSimuliveEvent({ type: 'laser', laser: p }); broadcast({ laser: p }); }
+    else if (boardMode === 'draw' && activeStrokes.length > 0) {
       const copy = [...activeStrokes];
       copy[copy.length - 1] = { ...copy[copy.length - 1], points: [...copy[copy.length - 1].points, p] };
       setActiveStrokes(copy);
@@ -217,45 +310,49 @@ function ClassroomInner() {
   };
 
   const onBoardEnd = () => {
-    if (boardMode === 'laser') {
-      setLaserPos(null);
-      broadcast({ laser: null });
-    } else if (boardMode === 'draw') {
+    if (boardMode === 'laser') { setLaserPos(null); logSimuliveEvent({ type: 'laser', laser: null }); broadcast({ laser: null }); }
+    else if (boardMode === 'draw') {
+      logSimuliveEvent({ type: 'strokes', blank: blankBoard, strokes: activeStrokes });
       broadcast(blankBoard ? { blankStrokes } : { slideStrokes });
     }
   };
 
   const endClassSession = async () => {
-    if (isHost) {
-      await supabase.from('classroom_sessions').update({ is_live: false }).eq('room_code', roomCode);
-    }
+    if (recordingSimulive) await stopAndSaveSimulive();
+    if (isHost) await supabase.from('classroom_sessions').update({ is_live: false }).eq('room_code', roomCode);
     setSession((s: any) => (s ? { ...s, is_live: false } : s));
+  };
+
+  const shareInvite = () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const msg = buildInviteShareText({ title: session?.title || 'Live Class', roomCode, scheduledAt: scheduledAt || undefined, origin });
+    const waHost = ['https:', '', 'wa.me', ''].join('/');
+    window.open(`${waHost}?text=${encodeURIComponent(msg)}`, '_blank');
   };
 
   const slide: ParsedSlide = slides[activeSlide] || { title: session?.title || 'Live Session', bullets: [] };
   const slideImages = slide.images?.length ? slide.images : slide.image ? [slide.image] : [];
   const teacherName = isHost ? userName || 'Lead Instructor' : 'Course Instructor';
+  const isBeforeSchedule = scheduledAt && Date.now() < new Date(scheduledAt).getTime() && !isHost;
 
   if (!joined) {
     return (
       <div className="min-h-screen bg-slate-950 text-white p-5 flex flex-col justify-center max-w-md mx-auto space-y-4">
         <span className="text-xs font-bold text-amber-400">SALAM CLASSROOM • {roomCode}</span>
         <h1 className="text-xl font-extrabold">{session?.title || 'Joining Live Classroom...'}</h1>
-        <input
-          value={userName}
-          onChange={(e) => setUserName(e.target.value)}
-          placeholder="Enter Your Full Name (for Attendance & Certificate)"
-          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-3 text-sm"
-        />
+        {expiredReason && <div className="p-3 rounded-xl bg-rose-950 border border-rose-500/40 text-xs text-rose-200">{expiredReason}</div>}
+        {isBeforeSchedule && (
+          <div className="p-3 rounded-xl bg-purple-950 border border-purple-500/40 text-xs text-purple-200">
+            🗓️ Scheduled Simulive starts at <b>{new Date(scheduledAt!).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</b>. Enter your name below to wait in lobby.
+          </div>
+        )}
+        <input value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="Enter Your Full Name (for Attendance & Certificate)" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-3 text-sm" />
         <label className="flex items-center gap-2 text-xs text-slate-300">
           <input type="checkbox" checked={audioOnly} onChange={(e) => setAudioOnly(e.target.checked)} />
           📶 3G Data-Saver Audio Mode (&lt;15 KB/sec)
         </label>
-        <button
-          onClick={() => userName.trim() && setJoined(true)}
-          className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm"
-        >
-          Join Live Session
+        <button onClick={() => userName.trim() && setJoined(true)} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm">
+          {session?.is_live === false ? 'Open Session Archive & Downloads' : 'Join Live Session'}
         </button>
       </div>
     );
@@ -263,22 +360,20 @@ function ClassroomInner() {
     return (
     <div className="min-h-screen bg-slate-950 text-white p-2 pb-44 max-w-5xl mx-auto space-y-2.5">
       <div className="sticky top-0 z-30 space-y-2 bg-slate-950/95 backdrop-blur pb-2 pt-1">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
-          <span className="text-xs font-bold text-amber-400">{roomCode} • Slide {activeSlide + 1}/{Math.max(1, slides.length)}</span>
-          <div className="flex items-center gap-1.5">
-            <button onClick={() => toggleMedia(camOn, !micMuted)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${micMuted ? 'bg-slate-800' : 'bg-emerald-600'}`}>
-              {micMuted ? '🔇 Unmute' : '🎙️ Live'}
-            </button>
-            <button onClick={() => toggleMedia(!camOn, micMuted)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${camOn ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>
-              {camOn ? '📹 Cam On' : '📷 Cam'}
-            </button>
-            <button onClick={() => setHandRaised(!handRaised)} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${handRaised ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>
-              ✋ {handRaised ? 'Raised' : 'Raise'}
-            </button>
-            {isHost && session?.is_live !== false && (
-              <button onClick={endClassSession} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600">
-                End Class
+        <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800">
+          <span className="text-xs font-bold text-amber-400">{roomCode} • {activeSlide + 1}/{Math.max(1, slides.length)}</span>
+          <div className="flex flex-wrap items-center gap-1">
+            <button onClick={shareInvite} className="px-2 py-1 rounded-lg bg-slate-800 text-sky-300 text-xs font-bold">📲 Invite</button>
+            <button onClick={() => toggleMedia(camOn, !micMuted)} className={`px-2 py-1 rounded-lg text-xs font-bold ${micMuted ? 'bg-slate-800' : 'bg-emerald-600'}`}>{micMuted ? '🔇' : '🎙️'}</button>
+            <button onClick={() => toggleMedia(!camOn, micMuted)} className={`px-2 py-1 rounded-lg text-xs font-bold ${camOn ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>📷</button>
+            <button onClick={() => setHandRaised(!handRaised)} className={`px-2 py-1 rounded-lg text-xs font-bold ${handRaised ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>✋</button>
+            {isHost && (
+              <button onClick={() => { const fl = !focusLocked; setFocusLocked(fl); broadcast({ focusLocked: fl }); }} className={`px-2 py-1 rounded-lg text-xs font-bold ${focusLocked ? 'bg-amber-500 text-slate-950' : 'bg-slate-800'}`}>
+                {focusLocked ? '🔒' : '🔓'}
               </button>
+            )}
+            {isHost && session?.is_live !== false && (
+              <button onClick={endClassSession} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600">End Class</button>
             )}
           </div>
         </div>
@@ -296,17 +391,15 @@ function ClassroomInner() {
               </div>
             )}
             {activeStrokes.length > 0 && (
-              <button onClick={() => { setActiveStrokes([]); broadcast(blankBoard ? { blankStrokes: [] } : { slideStrokes: [] }); }} className="px-2 py-1 rounded-lg bg-rose-900/80 text-rose-200 font-bold">
-                Clear
-              </button>
+              <button onClick={() => { setActiveStrokes([]); broadcast(blankBoard ? { blankStrokes: [] } : { slideStrokes: [] }); }} className="px-2 py-1 rounded-lg bg-rose-900/80 text-rose-200 font-bold">Clear</button>
             )}
           </div>
           <div className="flex items-center gap-1">
-            <button onClick={() => { const nb = !blankBoard; setBlankBoard(nb); broadcast({ blankBoard: nb }); }} className={`px-2.5 py-1 rounded-lg font-bold ${blankBoard ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>
-              {blankBoard ? '📑 Show Slide' : '⬜ Blank Board'}
+            <button onClick={() => { const nb = !blankBoard; setBlankBoard(nb); logSimuliveEvent({ type: 'blank', blankBoard: nb }); broadcast({ blankBoard: nb }); }} className={`px-2.5 py-1 rounded-lg font-bold ${blankBoard ? 'bg-sky-500 text-slate-950' : 'bg-slate-800'}`}>
+              {blankBoard ? '📑 Slide' : '⬜ Board'}
             </button>
             {slide.quiz && (
-              <button onClick={() => { const nq = !quizOpen; setQuizOpen(nq); broadcast({ quizOpen: nq }); }} className={`px-2.5 py-1 rounded-lg font-bold ${quizOpen ? 'bg-purple-600' : 'bg-slate-800'}`}>
+              <button onClick={() => { const nq = !quizOpen; setQuizOpen(nq); logSimuliveEvent({ type: 'quiz', quizOpen: nq }); broadcast({ quizOpen: nq }); }} className={`px-2.5 py-1 rounded-lg font-bold ${quizOpen ? 'bg-purple-600' : 'bg-slate-800'}`}>
                 🎯 {quizOpen ? 'Close' : 'Quiz'}
               </button>
             )}
@@ -314,13 +407,34 @@ function ClassroomInner() {
         </div>
       </div>
 
+      {isHost && session?.is_live !== false && (
+        <div className="flex items-center justify-between bg-purple-950/60 border border-purple-500/40 px-3 py-2 rounded-xl text-xs">
+          <span className="font-bold text-purple-200">🎬 Simulive Studio {confusedCount > 0 ? `• 😕 ${confusedCount} need clarity` : ''}</span>
+          {recordingSimulive ? (
+            <button onClick={stopAndSaveSimulive} className="px-3 py-1 rounded-lg bg-rose-600 font-extrabold animate-pulse">⏹️ Stop &amp; Save Replay</button>
+          ) : (
+            <button onClick={startSimuliveRecording} className="px-3 py-1 rounded-lg bg-purple-600 font-bold">⏺️ Record Lecture</button>
+          )}
+        </div>
+      )}
+
+      {simuliveData && !isBeforeSchedule && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-950/70 border border-sky-500/40 px-3 py-2 rounded-xl text-xs">
+          <span className="font-bold text-sky-200">▶️ Recorded Simulive ({simuliveData.durationSec}s)</span>
+          <div className="flex gap-1.5">
+            <button onClick={startSimulivePlayback} disabled={playingSimulive} className="px-3 py-1 rounded-lg bg-emerald-500 text-slate-950 font-extrabold">
+              {playingSimulive ? 'Playing...' : '▶️ Play Class'}
+            </button>
+            <button onClick={downloadOfflineReplayHtml} className="px-3 py-1 rounded-lg bg-slate-800 text-amber-300 font-bold">📥 Save Offline (.html)</button>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <div className="relative bg-slate-900 border border-slate-800 rounded-xl overflow-hidden h-24 flex items-center justify-center">
           <video ref={localVideoRef} autoPlay muted playsInline className={`w-full h-full object-cover ${camOn ? '' : 'hidden'}`} />
           {!camOn && <span className="text-xs text-slate-400 font-bold">{isHost ? '👨‍🏫' : '🎓'} {userName}</span>}
-          <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-amber-300">
-            {isHost ? '👨‍🏫 TEACHER' : '🎓 YOU'} {micMuted ? '🔇' : '🎙️'}
-          </span>
+          <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-amber-300">{isHost ? '👨‍🏫 TEACHER' : '🎓 YOU'} {micMuted ? '🔇' : '🎙️'}</span>
         </div>
         {peers.filter((p) => p.name !== userName).map((p, idx) => (
           <div key={idx} className="relative bg-slate-900 border border-slate-800 rounded-xl h-24 flex items-center justify-center">
@@ -332,35 +446,21 @@ function ClassroomInner() {
 
       {session?.is_live === false && (
         <div className="bg-emerald-950/70 border border-emerald-500/40 rounded-2xl p-4 space-y-2">
-          <p className="text-xs font-bold text-emerald-300">✅ Session Completed — Download Official Records</p>
+          <p className="text-xs font-bold text-emerald-300">✅ Session Ended — Official Records &amp; Offline Replay</p>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => downloadStudyPackDoc({ title: session.title, roomCode, teacherName, slides })} className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">
-              📘 Study Pack + Diagrams (.doc)
-            </button>
-            <button onClick={() => downloadAttendanceRegisterDoc({ title: session.title, roomCode, teacherName, records: attendance })} className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">
-              📋 Attendance (.doc)
-            </button>
-            {enableCertificate && (
-              <button onClick={() => downloadCertificateDoc({ studentName: userName, title: session.title, roomCode, teacherName })} className="px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">
-                🎓 Institutional Certificate (.png)
-              </button>
-            )}
+            <button onClick={() => downloadStudyPackDoc({ title: session.title, roomCode, teacherName, slides })} className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">📘 Study Pack (.doc)</button>
+            <button onClick={() => downloadAttendanceRegisterDoc({ title: session.title, roomCode, teacherName, records: attendance })} className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">📋 Attendance (.doc)</button>
+            {enableCertificate && <button onClick={() => downloadCertificateDoc({ studentName: userName, title: session.title, roomCode, teacherName })} className="px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">🎓 Certificate (.png)</button>}
+            <button onClick={downloadOfflineReplayHtml} className="px-3 py-2 rounded-xl bg-sky-500 text-slate-950 text-xs font-bold">📥 Offline Replay (.html)</button>
           </div>
         </div>
       )}
 
       <div className="flex items-center justify-between gap-1.5 bg-slate-900 px-3 py-2 rounded-xl border border-slate-800 text-xs">
-        <span className="text-slate-400 font-semibold">🌐 Live Translate:</span>
+        <span className="text-slate-400 font-semibold">🌐 Translate:</span>
         <div className="flex items-center gap-1">
-          {([
-            { id: 'off', label: 'Off' },
-            { id: 'fr', label: 'FR' },
-            { id: 'ar', label: 'عربي AR' },
-            { id: 'en', label: 'EN' },
-          ] as const).map((opt) => (
-            <button key={opt.id} type="button" onClick={() => setTranslateLang(opt.id)} className={`px-2.5 py-1 rounded-lg font-bold ${translateLang === opt.id ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}>
-              {opt.label}
-            </button>
+          {([{ id: 'off', label: 'Off' }, { id: 'fr', label: 'FR' }, { id: 'ar', label: 'عربي AR' }, { id: 'en', label: 'EN' }] as const).map((opt) => (
+            <button key={opt.id} type="button" onClick={() => setTranslateLang(opt.id)} className={`px-2.5 py-1 rounded-lg font-bold ${translateLang === opt.id ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}>{opt.label}</button>
           ))}
         </div>
       </div>
@@ -375,17 +475,11 @@ function ClassroomInner() {
         onMouseUp={onBoardEnd}
         style={{ touchAction: boardMode === 'scroll' ? 'pan-y' : 'none' }}
         className={`relative rounded-2xl border select-none overflow-hidden ${
-          blankBoard
-            ? 'bg-white text-slate-900 border-slate-300 p-4 min-h-[340px]'
-            : slide.isExactVisual
-            ? 'bg-slate-900 text-white border-slate-800 p-1.5'
-            : 'bg-slate-900 text-white border-slate-800 p-4 pb-20 min-h-[320px]'
+          blankBoard ? 'bg-white text-slate-900 border-slate-300 p-4 min-h-[340px]' : slide.isExactVisual ? 'bg-slate-900 text-white border-slate-800 p-1.5' : 'bg-slate-900 text-white border-slate-800 p-4 pb-20 min-h-[320px]'
         }`}
       >
         {blankBoard ? (
-          <div className="min-h-[300px]">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Lecturer Scratchpad Whiteboard (Tap ✏️ Draw above to write)</span>
-          </div>
+          <div className="min-h-[300px]"><span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Lecturer Scratchpad Whiteboard (Tap ✏️ Draw above to write)</span></div>
         ) : (
           <div className="space-y-2.5">
             {!slide.isExactVisual && <h2 className="text-base font-extrabold text-amber-300">{slide.title}</h2>}
@@ -394,17 +488,13 @@ function ClassroomInner() {
                 {slideImages.map((imgSrc, idx) => (
                   <div key={idx} className="relative rounded-xl overflow-hidden bg-white border border-slate-700">
                     <img src={imgSrc} alt={`${slide.title} ${idx + 1}`} className="w-full h-auto object-contain mx-auto" />
-                    <button type="button" onClick={() => { setZoomImg(imgSrc); setZoomScale(2); setZoomOffset({ x: 0, y: 0 }); }} className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 text-[11px] font-bold">
-                      🔍 Zoom
-                    </button>
+                    <button type="button" onClick={() => { setZoomImg(imgSrc); setZoomScale(2); setZoomOffset({ x: 0, y: 0 }); }} className="absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 text-[11px] font-bold">🔍 Zoom</button>
                   </div>
                 ))}
               </div>
             )}
             {!slide.isExactVisual && slide.bullets?.length > 0 && (
-              <ul className="space-y-2 text-sm text-slate-200 list-disc pl-5">
-                {slide.bullets.map((b, idx) => <li key={idx}>{b}</li>)}
-              </ul>
+              <ul className="space-y-2 text-sm text-slate-200 list-disc pl-5">{slide.bullets.map((b, idx) => <li key={idx}>{b}</li>)}</ul>
             )}
             {translateLang !== 'off' && (
               <div dir={translateLang === 'ar' ? 'rtl' : 'ltr'} className={`mt-2 pt-3 border-t border-slate-700/80 rounded-xl bg-slate-950/90 p-3 space-y-2 ${translateLang === 'ar' ? 'text-right' : 'text-left'}`}>
@@ -416,9 +506,7 @@ function ClassroomInner() {
                   <>
                     <p className={`font-extrabold text-sky-200 ${translateLang === 'ar' ? 'text-lg leading-relaxed' : 'text-sm'}`}>{translatedSlide.title}</p>
                     {translatedSlide.bullets.length > 0 && (
-                      <ul className={`space-y-1.5 text-slate-100 list-disc ${translateLang === 'ar' ? 'pr-5 text-base leading-loose' : 'pl-5 text-sm'}`}>
-                        {translatedSlide.bullets.map((tb, idx) => <li key={idx}>{tb}</li>)}
-                      </ul>
+                      <ul className={`space-y-1.5 text-slate-100 list-disc ${translateLang === 'ar' ? 'pr-5 text-base leading-loose' : 'pl-5 text-sm'}`}>{translatedSlide.bullets.map((tb, idx) => <li key={idx}>{tb}</li>)}</ul>
                     )}
                   </>
                 )}
@@ -439,9 +527,7 @@ function ClassroomInner() {
           ))}
         </svg>
 
-        {laserPos && (
-          <div style={{ left: `${laserPos.x * 100}%`, top: `${laserPos.y * 100}%` }} className="absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-rose-500 shadow-[0_0_16px_4px_rgba(244,63,94,0.95)] pointer-events-none" />
-        )}
+        {laserPos && <div style={{ left: `${laserPos.x * 100}%`, top: `${laserPos.y * 100}%` }} className="absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-rose-500 shadow-[0_0_16px_4px_rgba(244,63,94,0.95)] pointer-events-none" />}
       </div>
 
       {quizOpen && slide.quiz && (
@@ -461,17 +547,27 @@ function ClassroomInner() {
               );
             })}
           </div>
-          {isHost && (
-            <button onClick={() => { setQuizRevealed(true); broadcast({ quizRevealed: true }); }} className="mt-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">
-              Reveal Answer to Class
-            </button>
-          )}
+          {isHost && <button onClick={() => { setQuizRevealed(true); logSimuliveEvent({ type: 'quiz', quizOpen: true, quizRevealed: true }); broadcast({ quizRevealed: true }); }} className="mt-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">Reveal Answer</button>}
         </div>
       )}
 
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-slate-300">💬 Seminar Q&amp;A ({qaList.length})</span>
+          {!isHost && <button onClick={() => broadcast({ confused: true })} className="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 font-bold">😕 Need Clarification</button>}
+        </div>
+        <div className="flex gap-1.5">
+          <input value={qaInput} onChange={(e) => setQaInput(e.target.value)} placeholder="Ask a question..." className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs" />
+          <button onClick={() => { if (!qaInput.trim()) return; const item = { id: String(Date.now()), author: userName, text: qaInput.trim() }; setQaList([...qaList, item]); broadcast({ qa: item }); setQaInput(''); }} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold">Send</button>
+        </div>
+        {qaList.map((q) => (
+          <div key={q.id} className="bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-800"><b className="text-amber-300">{q.author}:</b> {q.text}</div>
+        ))}
+      </div>
+
       <div className="flex items-center justify-between gap-3 mb-24">
-        <button disabled={activeSlide === 0} onClick={() => changeSlide(activeSlide - 1)} className="flex-1 py-2.5 rounded-xl bg-slate-800 disabled:opacity-40 text-xs font-bold">◄ Prev Slide</button>
-        <button disabled={activeSlide >= slides.length - 1} onClick={() => changeSlide(activeSlide + 1)} className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 disabled:opacity-40 text-xs font-bold">Next Slide ►</button>
+        <button disabled={activeSlide === 0 || (!isHost && focusLocked)} onClick={() => changeSlide(activeSlide - 1)} className="flex-1 py-2.5 rounded-xl bg-slate-800 disabled:opacity-40 text-xs font-bold">◄ Prev Slide</button>
+        <button disabled={activeSlide >= slides.length - 1 || (!isHost && focusLocked)} onClick={() => changeSlide(activeSlide + 1)} className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 disabled:opacity-40 text-xs font-bold">Next Slide ►</button>
       </div>
 
       {zoomImg && (
@@ -479,9 +575,7 @@ function ClassroomInner() {
           <div className="flex items-center justify-between p-3 bg-slate-900 border-b border-slate-800">
             <div className="flex items-center gap-1.5">
               {[1, 2, 3, 4].map((lvl) => (
-                <button key={lvl} onClick={() => { setZoomScale(lvl); if (lvl === 1) setZoomOffset({ x: 0, y: 0 }); }} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${zoomScale === lvl ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-white'}`}>
-                  {lvl}×
-                </button>
+                <button key={lvl} onClick={() => { setZoomScale(lvl); if (lvl === 1) setZoomOffset({ x: 0, y: 0 }); }} className={`px-2.5 py-1 rounded-lg text-xs font-bold ${zoomScale === lvl ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-white'}`}>{lvl}×</button>
               ))}
             </div>
             <button onClick={() => setZoomImg(null)} className="px-3 py-1 rounded-lg bg-rose-600 text-xs font-bold">Close ✕</button>
